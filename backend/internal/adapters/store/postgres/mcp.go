@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -11,6 +12,20 @@ import (
 
 // CreateMCPLink stores an approved link and all its targets in one transaction.
 func (s *Store) CreateMCPLink(ctx context.Context, id, user uuid.UUID, client string, targets []mcpaccess.Target) error {
+	return s.createMCPLink(ctx, id, user, client, targets, nil)
+}
+
+// CreateMCPApproval stores the selected connections and the code digest in one transaction.
+func (s *Store) CreateMCPApproval(ctx context.Context, id, user uuid.UUID, targets []mcpaccess.Target, request mcpaccess.AuthorizationRequest, digest mcpaccess.Digest, expires time.Time) error {
+	code := db.InsertMCPAuthorizationCodeParams{
+		LinkID: id, CodeHash: digest[:], Resource: request.Resource, RedirectUri: request.RedirectURI,
+		Challenge: request.Challenge, ExpiresAt: expires,
+	}
+	return s.createMCPLink(ctx, id, user, request.ClientID, targets, &code)
+}
+
+// createMCPLink writes a link, its scope and an optional authorization code.
+func (s *Store) createMCPLink(ctx context.Context, id, user uuid.UUID, client string, targets []mcpaccess.Target, code *db.InsertMCPAuthorizationCodeParams) error {
 	if len(targets) == 0 {
 		return mcpaccess.ErrUnavailable
 	}
@@ -27,6 +42,11 @@ func (s *Store) CreateMCPLink(ctx context.Context, id, user uuid.UUID, client st
 		if err := queries.InsertMCPLinkSite(ctx, db.InsertMCPLinkSiteParams{
 			LinkID: id, WorkspaceID: target.WorkspaceID, SiteID: target.SiteID,
 		}); err != nil {
+			return err
+		}
+	}
+	if code != nil {
+		if err := queries.InsertMCPAuthorizationCode(ctx, *code); err != nil {
 			return err
 		}
 	}

@@ -148,6 +148,8 @@ type Deps struct {
 	MCPVault mcpaccess.VaultAccess
 	// MCPOAuth enables the MCP token endpoint when configured.
 	MCPOAuth *mcpaccess.OAuth
+	// MCPApprovals persists browser approvals.
+	MCPApprovals mcpaccess.ApprovalStore
 	// Limits are the rate limiters of the unauthenticated endpoints.
 	Limits Limits
 	// InstanceKey signs the anti-CSRF tokens.
@@ -191,7 +193,8 @@ func NewRouter(d Deps) http.Handler {
 		r.Post(mcpResourcePath, mcpResourceHandler(d.MCPOAuth))
 		r.Get(mcpResourceMetadataPath, mcpResourceMetadata(d.MCPOAuth.Client))
 		r.Get(mcpIssuerMetadataPath, mcpIssuerMetadata(d.MCPOAuth.Client))
-		r.Get(mcpAuthorizePath, mcpAuthorizeEntry(d.MCPOAuth.Client))
+		r.Get(mcpAuthorizePath, mcpConsentPage(d))
+		r.Post(mcpAuthorizePath, mcpConsentSubmit(d))
 	}
 
 	spec, _ := GetSpec()

@@ -13,3 +13,8 @@ export function returnPath(value: string | undefined): string | undefined {
   const url = new URL(value, probeOrigin)
   return url.origin === probeOrigin ? url.pathname + url.search + url.hash : undefined
 }
+
+/** Identifies the server-rendered MCP consent route, which needs a full document navigation. */
+export function isServerAuthReturn(path: string): boolean {
+  return path.split(/[?#]/, 1)[0] === '/oauth/mcp/authorize'
+}

@@ -60,7 +60,7 @@ func TestMCPAuthorizeEntry(t *testing.T) {
 		name, query string
 		status      int
 	}{
-		{"valid request", valid, 501},
+		{"valid request", valid, 303},
 		{"invalid query encoding", "state=%", 400},
 		{"oversized query", valid + "&extra=" + strings.Repeat("a", 8192), 400},
 		{"duplicate state", valid + "&state=private-state", 400},
@@ -73,7 +73,7 @@ func TestMCPAuthorizeEntry(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, mcpAuthorizePath+"?"+test.query, nil))
-			if w.Code != test.status || w.Header().Get("Location") != "" || w.Header().Get("Cache-Control") != "no-store" ||
+			if w.Code != test.status || (test.status != 303 && w.Header().Get("Location") != "") || w.Header().Get("Cache-Control") != "no-store" ||
 				w.Header().Get("Referrer-Policy") != "no-referrer" || strings.Contains(w.Body.String(), "private-state") {
 				t.Fatalf("unexpected authorization response status %d", w.Code)
 			}
