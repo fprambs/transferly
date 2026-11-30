@@ -13,3 +13,6 @@ RUN printf '%s\n' 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg
         libpam-modules libpam-modules-bin libpam-runtime libpam0g \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libpam0g)" ge '1.5.2-6+deb12u3' \
     && rm -rf /var/lib/apt/lists/* /tmp/bookworm-security.list
+
+# The data folder of the image belongs to postgres, so a new volume does too and the server never needs root.
+USER postgres
