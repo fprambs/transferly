@@ -106,8 +106,8 @@ tui-web-screens:
 .PHONY: tui-it
 tui-it:
 	docker compose -f compose.test.yaml down -v
-	docker compose -f compose.test.yaml up -d --build --wait postgres transferly sftp
+	docker compose -f compose.test.yaml up -d --build --wait postgres transferly sftp ftp s3
 	docker run --rm -u $(shell id -u):$(shell id -g) --network transferly-test_default -e TRANSFERLY_IT_URL=http://transferly:8080 \
 		-v $(CURDIR):/workspace -v transferly-dev_rust-cache:/cache -w /workspace/tui transferly-dev-rust \
-		cargo test -p transferly-tui --test testenv -- --ignored --nocapture
+		cargo test -p transferly-tui --test testenv -- --ignored --nocapture --test-threads=1
 	docker compose -f compose.test.yaml down
