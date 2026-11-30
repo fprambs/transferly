@@ -53,7 +53,8 @@ test.describe('smoke', () => {
     await expect(page.getByRole('grid', { name: 'Files' })).toBeVisible()
 
     await context.clearCookies()
-    await page.getByRole('toolbar', { name: 'Toolbar' }).getByRole('button', { name: 'Refresh the folder' }).click()
+    const refresh = page.getByRole('toolbar', { name: 'Toolbar' }).getByRole('button', { name: 'Refresh the folder' })
+    await Promise.race([refresh.click().catch(() => undefined), page.waitForURL(/\/login$/)])
 
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
     await expect(page).toHaveURL(/\/login$/)
