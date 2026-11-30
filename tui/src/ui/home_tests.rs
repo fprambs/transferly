@@ -324,6 +324,19 @@ fn clicks_queue_shortcuts() {
     assert!(home.queue().current().is_none());
 }
 
+/// An action notice and the version warning share the feedback row.
+#[test]
+fn shows_notice_beside_version_warning() {
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    home.reply(Reply::Version(Ok("v99.1.0".to_owned())), &mut look);
+    home.say("Saved notes.txt".to_owned(), false);
+    let screen = draw(&home, &look, 140, 30);
+    let warning = format!("server v99.1.0, client {VERSION}: update the one behind");
+    let feedback = format!("{warning} · Saved notes.txt");
+    assert!(screen.lines().any(|line| line.contains(&feedback)));
+}
+
 /// Each explorer shortcut dispatches the same action as its key.
 #[test]
 fn clicks_explorer_shortcuts() {
@@ -390,9 +403,13 @@ fn clicks_explorer_shortcuts() {
     nothing(&click(&mut home, &mut look, (160, 30), "F9  Menú"), "");
     assert!(draw(&home, &look, 160, 30).contains("Copiar la ruta"));
     home.key(key(KeyCode::Esc), &mut look);
-    nothing(&click(&mut home, &mut look, (160, 30), "F4  Editar"), "");
+    assert_eq!(
+        click(&mut home, &mut look, (160, 30), "F4  Editar"),
+        vec![Ask::Edit(super::home::edit::File::Local(
+            std::path::Path::new("/work").join("notes.txt"),
+        ))],
+    );
     let text = draw(&home, &look, 160, 30);
-    assert!(text.lines().nth(27).unwrap().contains(" · Próximamente."));
     assert_eq!(text.lines().nth(28).unwrap().trim(), "");
     let top = text.lines().next().unwrap().trim_end();
     assert!(top.contains("transferly-tui"));
@@ -3572,10 +3589,254 @@ mod interface {
         );
     }
 
+    /// F4 downloads, runs the editor, checks the server version and queues confirmed saves.
+    #[tokio::test]
+    async fn edits_remote_files_through_the_loop() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use wiremock::matchers::{body_string, query_param};
+
+        for (scenario, expected) in [
+            ("unchanged", "No changes"),
+            ("save", "Saved a.txt"),
+            ("escape", ""),
+            ("overwrite", "Saved a.txt"),
+            ("editor error", "The editor could not open the file"),
+            ("download error", "It does not exist any more."),
+            (
+                "list error",
+                "The server does not let this account do that.",
+            ),
+            (
+                "upload error",
+                "The server does not let this account do that.",
+            ),
+        ] {
+            let server = MockServer::start().await;
+            let ws = format!("/api/v1/workspaces/{}", id(1));
+            let base = format!("{ws}/sites/{}", id(20));
+            let original = serde_json::json!({
+                "name": "a.txt", "path": "/srv/a.txt", "type": "file", "size": 3,
+                "mode": "", "modifiedAt": "2026-01-01T00:00:00Z", "modifiedPrecision": "second"
+            });
+            let mut changed = original.clone();
+            if scenario == "escape" {
+                changed["size"] = serde_json::json!(4);
+            } else {
+                changed["modifiedAt"] = serde_json::json!("2026-01-02T00:00:00Z");
+            }
+            for (route, body) in [
+                (
+                    "/api/v1/me".to_owned(),
+                    serde_json::json!({"user": user("en", DEFAULT_THEME), "csrfToken": "c"}),
+                ),
+                (
+                    "/api/v1/version".to_owned(),
+                    serde_json::json!({"version": VERSION}),
+                ),
+                (
+                    "/api/v1/vault".to_owned(),
+                    serde_json::json!({"initialized": true, "unlocked": true}),
+                ),
+                (
+                    "/api/v1/workspaces".to_owned(),
+                    serde_json::json!([workspace(1, "Personal", "personal")]),
+                ),
+                (format!("{ws}/collections"), serde_json::json!([])),
+                (
+                    format!("{ws}/sites"),
+                    serde_json::json!([site(20, "acme", None, false)]),
+                ),
+                (
+                    format!("{base}/files/home"),
+                    serde_json::json!({"path": "/srv"}),
+                ),
+            ] {
+                Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            let edited = Arc::new(AtomicBool::new(false));
+            let refused_response = |status, code| {
+                ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                    "type": "about:blank", "title": "Refused", "status": status, "code": code
+                }))
+            };
+            let denied = refused_response(403, "permission_denied");
+            Mock::given(method("GET"))
+                .and(path(format!("{base}/files")))
+                .and(query_param("path", "/srv"))
+                .respond_with({
+                    let edited = edited.clone();
+                    let original = original.clone();
+                    let denied = denied.clone();
+                    move |_: &wiremock::Request| {
+                        if edited.load(Ordering::Relaxed) {
+                            match scenario {
+                                "escape" | "overwrite" => {
+                                    return ResponseTemplate::new(200)
+                                        .set_body_json(serde_json::json!([changed]));
+                                }
+                                "list error" => return denied.clone(),
+                                _ => {}
+                            }
+                        }
+                        ResponseTemplate::new(200).set_body_json(serde_json::json!([original]))
+                    }
+                })
+                .mount(&server)
+                .await;
+            let content = format!("{base}/files/content");
+            Mock::given(method("GET"))
+                .and(path(content.clone()))
+                .and(query_param("path", "/srv/a.txt"))
+                .respond_with(if scenario == "download error" {
+                    refused_response(404, "not_found")
+                } else {
+                    ResponseTemplate::new(200).set_body_string("old")
+                })
+                .expect(1)
+                .mount(&server)
+                .await;
+            let uploads = matches!(scenario, "save" | "overwrite" | "upload error");
+            Mock::given(method("PUT"))
+                .and(path(content))
+                .and(query_param("path", "/srv/a.txt"))
+                .and(query_param("mode", "overwrite"))
+                .and(body_string("new content"))
+                .respond_with(if scenario == "upload error" {
+                    denied
+                } else {
+                    ResponseTemplate::new(201).set_body_json(original)
+                })
+                .expect(u64::from(uploads))
+                .mount(&server)
+                .await;
+
+            let dir = tempfile::tempdir().expect("folder");
+            let tokens: Arc<dyn TokenStore> = Arc::from(secrets::open(
+                dir.path(),
+                Ok(keyring_core::mock::Store::new().expect("mock")),
+            ));
+            let mut ports = ports(
+                dir.path(),
+                tokens,
+                Arc::new(|_: &str| true),
+                Arc::new(Mutex::new(Vec::new())),
+            );
+            let opened = Arc::new(Mutex::new(None));
+            ports.edit = Arc::new({
+                let opened = opened.clone();
+                move |file| {
+                    assert_eq!(std::fs::read(file)?, b"old");
+                    assert!(file.ends_with("a.txt"));
+                    *opened.lock().expect("opened file") = Some(file.to_owned());
+                    match scenario {
+                        "unchanged" => return Ok(()),
+                        "editor error" => return Err(std::io::ErrorKind::NotFound.into()),
+                        _ => std::fs::write(file, b"new content")?,
+                    }
+                    edited.store(true, Ordering::Relaxed);
+                    Ok(())
+                }
+            });
+
+            let mut app = App::new(kept(&server.uri()));
+            let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+            let input = futures::stream::unfold(receive, |mut receive| async {
+                receive.recv().await.map(|event| (event, receive))
+            });
+            let mut step = 0;
+            let mut draw = |app: &App| {
+                let screen = text(app);
+                let event = match step {
+                    0 if screen.contains("acme") => press(KeyCode::Enter),
+                    1 if screen.contains("a.txt") => {
+                        send.send(press(KeyCode::End)).expect("select the file");
+                        press(KeyCode::F(4))
+                    }
+                    2 if screen.contains("The file changed on the server") => {
+                        assert!(screen.contains("Esc keep the server copy"));
+                        let overlay = home(app).overlay().expect("conflict");
+                        assert_eq!(overlay, &overlay.clone());
+                        send.send(press(KeyCode::Down))
+                            .expect("keep the popup open");
+                        if scenario == "escape" {
+                            press(KeyCode::Esc)
+                        } else {
+                            let point = pointer(&screen, "Enter overwrite");
+                            Event::Mouse {
+                                kind: crate::ui::mouse::MouseKind::Left,
+                                column: point.x,
+                                row: point.y,
+                                at: std::time::Instant::now(),
+                            }
+                        }
+                    }
+                    2 | 3
+                        if !expected.is_empty()
+                            && screen.contains(expected)
+                            && home(app).queue().rows().len() == usize::from(uploads)
+                            && !home(app).panel(Side::Right).listing() =>
+                    {
+                        Event::Key(ctrl('c'))
+                    }
+                    3 if scenario == "escape" && home(app).overlay().is_none() => {
+                        Event::Key(ctrl('c'))
+                    }
+                    _ => return Ok(()),
+                };
+                step += 1;
+                send.send(event).expect("drive the interface");
+                Ok(())
+            };
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                runtime::run(&mut app, &ports, Box::pin(input), &mut draw),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("edit scenario timed out: {scenario}"))
+            .expect("drawing");
+            if scenario == "download error" {
+                assert!(opened.lock().expect("opened file").is_none());
+            } else {
+                let file = opened.lock().expect("opened file").clone().expect("opened");
+                assert!(!file.parent().expect("temporary directory").exists());
+            }
+            let rows = home(&app).queue().rows();
+            if uploads {
+                let [row] = rows else {
+                    panic!("expected one queued upload for {scenario}");
+                };
+                assert_eq!(row.name, "a.txt");
+                assert_eq!(row.direction, crate::ui::transfers::Direction::Upload);
+            } else {
+                nothing(rows, scenario);
+            }
+            let requests = server.received_requests().await.expect("requests");
+            let listing_path = format!("{base}/files");
+            let listings = requests
+                .iter()
+                .filter(|request| request.url.path() == listing_path)
+                .count();
+            let expected_listings = match scenario {
+                "unchanged" | "editor error" | "download error" => 1,
+                "save" | "overwrite" => 3,
+                _ => 2,
+            };
+            assert_eq!(listings, expected_listings, "{scenario}");
+            server.verify().await;
+        }
+    }
+
     /// The loop copies a file of this computer to a site, lists the site again once it is there, and cancels an upload that is still
     /// running, which stops moving its bytes.
     #[tokio::test]
     async fn copies_through_the_loop() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
         use wiremock::matchers::{path_regex, query_param};
         let server = MockServer::start().await;
         let ws = id(1).to_string();
@@ -3617,7 +3878,6 @@ mod interface {
                 format!("{base}/files/home"),
                 serde_json::json!({"path": "/srv"}),
             ),
-            ("GET", format!("{base}/files"), serde_json::json!([])),
         ];
         for (verb, route, body) in answers {
             Mock::given(method(verb))
@@ -3626,25 +3886,60 @@ mod interface {
                 .mount(&server)
                 .await;
         }
+        let first_uploaded = Arc::new(AtomicBool::new(false));
+        let second_started = Arc::new(AtomicBool::new(false));
+        let canceled = Arc::new(AtomicBool::new(false));
+        Mock::given(method("GET"))
+            .and(path(format!("{base}/files")))
+            .respond_with({
+                let first_uploaded = first_uploaded.clone();
+                let entry = entry.clone();
+                move |_: &wiremock::Request| {
+                    let entries = if first_uploaded.load(Ordering::Relaxed) {
+                        serde_json::json!([entry])
+                    } else {
+                        serde_json::json!([])
+                    };
+                    ResponseTemplate::new(200).set_body_json(entries)
+                }
+            })
+            .expect(2)
+            .mount(&server)
+            .await;
         let uploads = format!("{base}/files/content");
         Mock::given(method("PUT"))
             .and(path(uploads.clone()))
             .and(query_param("path", "/srv/a.txt"))
-            .respond_with(ResponseTemplate::new(201).set_body_json(&entry))
+            .respond_with(move |_: &wiremock::Request| {
+                first_uploaded.store(true, Ordering::Relaxed);
+                ResponseTemplate::new(201).set_body_json(&entry)
+            })
+            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("PUT"))
             .and(path(uploads))
-            .respond_with(
-                ResponseTemplate::new(201)
-                    .set_body_json(&entry)
-                    .set_delay(Duration::from_secs(20)),
-            )
+            .and(query_param("path", "/srv/b.txt"))
+            .respond_with({
+                let second_started = second_started.clone();
+                move |_: &wiremock::Request| {
+                    second_started.store(true, Ordering::Relaxed);
+                    ResponseTemplate::new(201).set_delay(Duration::from_secs(20))
+                }
+            })
+            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("POST"))
             .and(path_regex("^/api/v1/transfers/.*/cancel$"))
-            .respond_with(ResponseTemplate::new(204))
+            .respond_with({
+                let canceled = canceled.clone();
+                move |_: &wiremock::Request| {
+                    canceled.store(true, Ordering::Relaxed);
+                    ResponseTemplate::new(204)
+                }
+            })
+            .expect(1)
             .mount(&server)
             .await;
 
@@ -3663,53 +3958,61 @@ mod interface {
             Arc::new(Mutex::new(Vec::new())),
         );
         let folder = files.path().to_string_lossy().into_owned();
-        let mut events = vec![
-            (
-                800,
-                Event::Replied(Reply::Homed {
-                    side: Side::Left,
-                    outcome: Ok(folder),
-                }),
-            ),
-            (600, press(KeyCode::Enter)),
-        ];
-        events.extend([
-            (600, press(KeyCode::Tab)),
-            (0, press(KeyCode::Tab)),
-            (0, press(KeyCode::Down)),
-            (0, press(KeyCode::Char('c'))),
-            (0, press(KeyCode::Enter)),
-        ]);
-        events.extend([
-            (800, press(KeyCode::Esc)),
-            (0, press(KeyCode::Down)),
-            (0, press(KeyCode::Char('c'))),
-            (0, press(KeyCode::Enter)),
-        ]);
-        events.extend([
-            (500, Event::Key(ctrl('e'))),
-            (0, press(KeyCode::Char('x'))),
-            (0, press(KeyCode::Char('y'))),
-            (600, Event::Key(ctrl('c'))),
-        ]);
         let mut app = App::new(kept(&server.uri()));
-        let mut terminal = Terminal::new(TestBackend::new(140, 30)).expect("backend");
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        let input = futures::stream::unfold(receive, |mut receive| async {
+            receive.recv().await.map(|event| (event, receive))
+        });
+        let mut step = 0;
+        let mut draw = |app: &App| {
+            let state = home(app);
+            let (left, right) = (state.panel(Side::Left), state.panel(Side::Right));
+            let events = match step {
+                0 if !left.path().is_empty() && !left.listing() => {
+                    vec![Event::Replied(Reply::Homed {
+                        side: Side::Left,
+                        outcome: Ok(folder.clone()),
+                    })]
+                }
+                1 if left.path() == folder && text(app).contains("acme") => {
+                    vec![press(KeyCode::Enter)]
+                }
+                2 if right.path() == "/srv" && !right.listing() => vec![
+                    press(KeyCode::BackTab),
+                    press(KeyCode::Down),
+                    press(KeyCode::F(5)),
+                    press(KeyCode::Enter),
+                ],
+                3 if right.entries().iter().any(|entry| entry.name == "a.txt") => vec![
+                    press(KeyCode::Esc),
+                    press(KeyCode::End),
+                    press(KeyCode::F(5)),
+                    press(KeyCode::Enter),
+                ],
+                4 if second_started.load(Ordering::Relaxed) => vec![
+                    Event::Key(ctrl('e')),
+                    press(KeyCode::Char('x')),
+                    press(KeyCode::Char('y')),
+                ],
+                5 if canceled.load(Ordering::Relaxed) => vec![Event::Key(ctrl('c'))],
+                _ => return Ok(()),
+            };
+            step += 1;
+            for event in events {
+                send.send(event).expect("drive the interface");
+            }
+            Ok(())
+        };
         tokio::time::timeout(
             Duration::from_secs(12),
-            runtime::run(&mut app, &ports, paced(events), &mut draw_on(&mut terminal)),
+            runtime::run(&mut app, &ports, Box::pin(input), &mut draw),
         )
         .await
-        .expect("the loop ended before the slow upload")
+        .unwrap_or_else(|_| panic!("copy test timed out at step {step}"))
         .expect("drawing");
-        let rows = home(&app).queue().rows().to_vec();
+        let rows = home(&app).queue().rows();
         assert_eq!(rows.len(), 2, "{rows:?}");
-        let received = server.received_requests().await.expect("requests");
-        assert!(
-            received
-                .iter()
-                .any(|request| request.url.path().ends_with("/cancel")),
-            "the cancel reached the server"
-        );
+        server.verify().await;
     }
 }
 
@@ -4435,6 +4738,44 @@ fn walks_the_rare_paths_of_the_site_table() {
     assert!(screen.contains("Pasted name"));
     assert!(!screen.contains("‹ None ›"));
     assert!(!screen.contains("‹ Top level ›"));
+}
+
+/// F4 ignores the parent row, edits a local file in place and refreshes its panel.
+#[test]
+fn edits_a_local_file() {
+    let mut look = look();
+    let (mut home, _) = Home::new(session(), "ana@example.com", false);
+    home.key(key(KeyCode::Tab), &mut look);
+    list_preview_file(&mut home, &mut look, Side::Left, "notes.txt");
+    nothing(
+        &home.key(key(KeyCode::F(4)), &mut look),
+        "on the parent row",
+    );
+    home.key(key(KeyCode::End), &mut look);
+    assert_eq!(
+        home.key(key(KeyCode::F(4)), &mut look),
+        vec![Ask::Edit(super::home::edit::File::Local(
+            std::path::Path::new("/preview").join("notes.txt"),
+        ))],
+    );
+    nothing(
+        &home.key(key(KeyCode::F(4)), &mut look),
+        "editor already requested",
+    );
+    let mut other_session = session();
+    other_session.token = "other".to_owned();
+    let reply = super::home::edit::Reply::Edited(Ok(super::home::edit::Outcome::Local));
+    nothing(
+        &home.reply(Reply::Edit(other_session, reply.clone()), &mut look),
+        "old session",
+    );
+    assert_eq!(
+        home.reply(Reply::Edit(session(), reply), &mut look),
+        vec![Ask::Local {
+            side: Side::Left,
+            op: Op::List("/preview".to_owned()),
+        }],
+    );
 }
 
 /// F3 requests the file under the local cursor, then opens a numbered searchable view.

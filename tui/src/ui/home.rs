@@ -24,6 +24,7 @@ use super::theme::{self, Palette};
 use super::widgets::{centered, error_line, field, highlight, panel, popup};
 
 mod context_menu;
+pub mod edit;
 mod mouse;
 mod preview;
 mod sites;
@@ -102,6 +103,8 @@ pub struct Session {
 /// A request from the main screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
+    /// Download a remote file for editing.
+    PrepareEdit(edit::RemoteFile),
     /// Read a file prefix on the local disk or at a site.
     Preview {
         /// Identifies the preview waiting for this reply.
@@ -266,6 +269,8 @@ pub struct CallError {
 /// The answer of the server to a call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
+    /// An editor reply bound to the session that opened the file.
+    Edit(Session, edit::Reply),
     /// A file prefix and whether any bytes remain.
     Preview(u64, Result<(Vec<u8>, bool), CallError>),
     /// The connector schemas for site forms.
@@ -367,6 +372,12 @@ pub enum Reply {
 /// What the main screen asks of the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
+    /// Run the editor on a local file or a downloaded draft.
+    Edit(edit::File),
+    /// Remove an edited copy without uploading it.
+    DiscardEdit(Box<edit::Draft>),
+    /// Upload an edited file, keeping its temporary directory alive during the transfer.
+    SaveEdit(super::transfers::Job, Box<edit::Draft>),
     /// Run a request in the current session.
     Call(Call),
     /// Listen to the event stream of the session.
@@ -427,6 +438,8 @@ pub enum Choice {
 /// What is shown over the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Overlay {
+    /// Ask before overwriting a remotely changed file.
+    EditConflict(Box<edit::Draft>, u64),
     /// The command line, with the matching command chosen.
     Commands {
         /// What is typed after `/`.
@@ -592,6 +605,7 @@ pub struct Home {
     site_view: Option<sites::View>,
     preview: Option<Box<preview::View>>,
     preview_request: u64,
+    editor: edit::State,
 }
 
 impl Home {
@@ -627,6 +641,7 @@ impl Home {
             site_view: None,
             preview: None,
             preview_request: 0,
+            editor: edit::State::Idle,
         };
         let mut asks: Vec<Ask> = [Call::Me, Call::Version, Call::Workspaces, Call::Vault]
             .into_iter()
@@ -756,6 +771,8 @@ impl Home {
     )]
     pub fn reply(&mut self, reply: Reply, look: &mut Look) -> Vec<Ask> {
         match reply {
+            Reply::Edit(session, reply) if self.session == session => self.edit_reply(reply, look),
+            Reply::Edit(..) => Vec::new(),
             Reply::Preview(request, outcome) => self.preview_reply(request, outcome, look),
             Reply::Connectors(outcome) => self.site_connectors(outcome, look),
             Reply::Site(workspace, outcome) => {
@@ -1206,10 +1223,7 @@ impl Home {
                         Vec::new()
                     }
                     (_, Some(side)) if key.code == KeyCode::F(3) => self.open_preview(side),
-                    (_, Some(_)) if key.code == KeyCode::F(4) => {
-                        self.say(look.messages.get("main.comingSoon"), false);
-                        Vec::new()
-                    }
+                    (_, Some(side)) if key.code == KeyCode::F(4) => self.open_editor(side),
                     (_, Some(side)) if matches!(key.code, KeyCode::F(9)) => {
                         self.open_context_menu(side);
                         Vec::new()
@@ -1393,6 +1407,7 @@ impl Home {
     )]
     fn overlay_key(&mut self, key: KeyEvent, overlay: Overlay, look: &mut Look) -> Vec<Ask> {
         match overlay {
+            Overlay::EditConflict(draft, size) => self.edit_conflict_key(key.code, draft, size),
             Overlay::ContextMenu { selected } => self.context_menu_key(key.code, selected, look),
             Overlay::Details { .. } => Vec::new(),
             Overlay::Copy {
@@ -2045,6 +2060,7 @@ impl Home {
             Some(Overlay::Details { side, entry }) => {
                 self.render_details(frame, *side, entry, look, &zone);
             }
+            Some(Overlay::EditConflict(..)) => edit::render_conflict(frame, look),
             Some(Overlay::Transfers) => self.render_transfers(frame, look),
             Some(Overlay::Cancel { id, .. }) => self.render_cancel(frame, *id, look),
             Some(Overlay::Prompt {
@@ -2515,6 +2531,7 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
             ("Esc", "help.clear"),
             ("n  F7", "help.mkdir"),
             ("F2  F6", "help.rename"),
+            ("F4", "help.edit"),
             ("F9", "help.contextMenu"),
             ("y", "help.copyPath"),
             ("i", "help.details"),

@@ -2,6 +2,7 @@
 //! Everything that decides what to do with them lives elsewhere and is tested; this file is left out of coverage, as `main.rs` is.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use keyring_core::CredentialStore;
 
@@ -52,6 +53,72 @@ fn mouse_capture(enabled: bool) -> std::io::Result<()> {
     }
 }
 
+/// Resolves the configured editor and its arguments, then runs it with the file as a separate argument.
+fn launch_editor(path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::process::Command;
+
+    let configured = ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty());
+    let mut command = match configured {
+        Some(value) if std::path::Path::new(&value).is_file() => Command::new(value),
+        Some(value) => {
+            let words = shlex::split(&value.to_string_lossy())
+                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid editor command"))?;
+            let (program, arguments) = words
+                .split_first()
+                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "empty editor command"))?;
+            let mut command = Command::new(program);
+            command.args(arguments);
+            command
+        }
+        None => Command::new(if cfg!(windows) { "notepad" } else { "vi" }),
+    };
+    let status = command.arg(path).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::other(format!("editor exited with {status}")))
+    }
+}
+
+/// Gives the editor the real terminal and restores the interface even when the command fails.
+fn edit_on_terminal(path: &std::path::Path, mouse: bool) -> std::io::Result<()> {
+    use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+    use crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
+
+    let outcome = (|| {
+        mouse_capture(false)?;
+        crossterm::execute!(std::io::stdout(), DisableBracketedPaste)?;
+        ratatui::restore();
+        launch_editor(path)
+    })();
+    enable_raw_mode()?;
+    crossterm::execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        EnableBracketedPaste
+    )?;
+    mouse_capture(mouse)?;
+    outcome
+}
+
+/// Reads input only while the TUI is active, with no background terminal reader during editing.
+async fn next_event(
+    mut interval: tokio::time::Interval,
+) -> Option<(crate::ui::app::Event, tokio::time::Interval)> {
+    loop {
+        interval.tick().await;
+        if crossterm::event::poll(std::time::Duration::ZERO).ok()?
+            && let Some(event) = crate::ui::from_terminal(crossterm::event::read().ok()?)
+        {
+            return Some((event, interval));
+        }
+    }
+}
+
 /// Opens the interface on the real terminal: sets it up (raw mode, alternate screen, bracketed paste, restored on panic), runs the
 /// interface over the events of the terminal and restores it.
 ///
@@ -59,8 +126,6 @@ fn mouse_capture(enabled: bool) -> std::io::Result<()> {
 ///
 /// The terminal cannot be set up or drawn on.
 pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
-    use futures::StreamExt;
-
     use crate::config::Config;
     use crate::ui::{self, app::App, runtime};
 
@@ -74,13 +139,27 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
         |name| std::env::var(name).ok(),
         crate::login::host_name(),
     ));
+    let mouse = Arc::new(AtomicBool::new(config.settings.mouse));
+    let redraw = Arc::new(AtomicBool::new(false));
     let ports = runtime::Ports {
         config_path,
         tokens,
         open_browser: Arc::new(open_browser),
         copy: Arc::new(copy_to_clipboard),
-        mouse: Arc::new(|enabled| {
-            let _ = mouse_capture(enabled);
+        mouse: Arc::new({
+            let mouse = mouse.clone();
+            move |enabled| {
+                mouse.store(enabled, Ordering::Relaxed);
+                let _ = mouse_capture(enabled);
+            }
+        }),
+        edit: Arc::new({
+            let redraw = redraw.clone();
+            move |path| {
+                let outcome = edit_on_terminal(path, mouse.load(Ordering::Relaxed));
+                redraw.store(true, Ordering::Relaxed);
+                outcome
+            }
         }),
         listen_on: crate::login::LOOPBACK.to_owned(),
         wait: crate::commands::BROWSER_WAIT,
@@ -98,10 +177,18 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
     let result = (|| {
         crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste)?;
         mouse_capture(config.settings.mouse)?;
-        let events = crossterm::event::EventStream::new()
-            .filter_map(|event| async move { event.ok().and_then(ui::from_terminal) });
-        let mut draw = |app: &App| terminal.draw(|frame| app.render(frame)).map(|_| ());
-        runtime.block_on(runtime::run(&mut app, &ports, Box::pin(events), &mut draw))
+        runtime.block_on(async {
+            let mut interval = tokio::time::interval(std::time::Duration::from_millis(16));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let events = futures::stream::unfold(interval, next_event);
+            let mut draw = |app: &App| {
+                if redraw.swap(false, Ordering::Relaxed) {
+                    terminal.clear()?;
+                }
+                terminal.draw(|frame| app.render(frame)).map(|_| ())
+            };
+            runtime::run(&mut app, &ports, Box::pin(events), &mut draw).await
+        })
     })();
     let _ = mouse_capture(false);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
