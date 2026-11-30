@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -78,6 +79,62 @@ type InsertMCPLinkSiteParams struct {
 func (q *Queries) InsertMCPLinkSite(ctx context.Context, arg InsertMCPLinkSiteParams) error {
 	_, err := q.db.Exec(ctx, insertMCPLinkSite, arg.LinkID, arg.WorkspaceID, arg.SiteID)
 	return err
+}
+
+const ownedMCPLink = `-- name: OwnedMCPLink :one
+SELECT id
+FROM mcp_links
+WHERE id = $1 AND user_id = $2 AND client_id = $3 AND revoked_at IS NULL
+`
+
+type OwnedMCPLinkParams struct {
+	ID       uuid.UUID
+	UserID   uuid.UUID
+	ClientID string
+}
+
+func (q *Queries) OwnedMCPLink(ctx context.Context, arg OwnedMCPLinkParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, ownedMCPLink, arg.ID, arg.UserID, arg.ClientID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const ownedMCPLinks = `-- name: OwnedMCPLinks :many
+SELECT id, created_at
+FROM mcp_links
+WHERE user_id = $1 AND client_id = $2 AND revoked_at IS NULL
+ORDER BY created_at DESC, id
+`
+
+type OwnedMCPLinksParams struct {
+	UserID   uuid.UUID
+	ClientID string
+}
+
+type OwnedMCPLinksRow struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+}
+
+func (q *Queries) OwnedMCPLinks(ctx context.Context, arg OwnedMCPLinksParams) ([]OwnedMCPLinksRow, error) {
+	rows, err := q.db.Query(ctx, ownedMCPLinks, arg.UserID, arg.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnedMCPLinksRow
+	for rows.Next() {
+		var i OwnedMCPLinksRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const revokeMCPLink = `-- name: RevokeMCPLink :execrows

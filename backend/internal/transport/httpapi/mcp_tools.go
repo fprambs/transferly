@@ -17,10 +17,12 @@ import (
 // errMCPUnlockRequired indicates that the verified link needs a fresh browser unlock.
 var errMCPUnlockRequired = errors.New("MCP unlock required")
 
-// mcpScopeStore reads and revokes the approval for a saved link.
+// mcpScopeStore reads and manages saved link approvals.
 type mcpScopeStore interface {
 	MCPLinkScope(context.Context, uuid.UUID, uuid.UUID, string) (mcpaccess.Scope, error)
 	RevokeMCPLink(context.Context, uuid.UUID, uuid.UUID) error
+	ListMCPLinks(context.Context, uuid.UUID, string) ([]mcpaccess.Link, error)
+	CheckMCPLink(context.Context, uuid.UUID, uuid.UUID, string) error
 }
 
 // mcpTools dispatches only read operations for the authenticated grant.

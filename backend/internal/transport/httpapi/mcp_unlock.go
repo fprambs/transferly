@@ -23,6 +23,7 @@ var mcpUnlockDocument = template.Must(template.New("mcp-unlock").Parse(`<!doctyp
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Claude · Transferly</title>
 <main>
+<p><a href="/oauth/mcp/links">{{if .Spanish}}Vínculos de Claude{{else}}Claude links{{end}}</a></p>
 <h1>{{if .Spanish}}Acceso de Claude{{else}}Claude access{{end}}</h1>
 {{if .Unlocked}}
 <p>{{if .Spanish}}Acceso desbloqueado. Puedes volver a Claude.{{else}}Access unlocked. You can return to Claude.{{end}}</p>
@@ -73,7 +74,7 @@ func mcpUnlockBrowser(d Deps) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		client := d.MCPOAuth.Client.ID
-		if _, err := d.MCPScopes.MCPLinkScope(ctx, link, principal.User.ID, client); err != nil {
+		if err := d.MCPScopes.CheckMCPLink(ctx, link, principal.User.ID, client); err != nil {
 			writeProblem(w, http.StatusNotFound, "not_found", nil)
 			return
 		}
@@ -104,7 +105,7 @@ func mcpUnlockBrowser(d Deps) http.HandlerFunc {
 					return
 				}
 				d.MCPVault.Windows.Lock(link)
-				w.Header().Set("Location", "/")
+				w.Header().Set("Location", mcpLinksPath)
 				w.WriteHeader(http.StatusSeeOther)
 				return
 			default:

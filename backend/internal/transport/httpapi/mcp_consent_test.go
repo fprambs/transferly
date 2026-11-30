@@ -151,6 +151,38 @@ func verifyMCPRead(t *testing.T, a *api, router http.Handler, cookie *http.Cooki
 		return send(http.MethodPost, "/mcp", "application/json", string(payload), false)
 	}
 	unlockPath := "/oauth/mcp/unlock?link=" + grant.LinkID.String()
+	const linksPath = "/oauth/mcp/links"
+	public := httptest.NewRecorder()
+	router.ServeHTTP(public, httptest.NewRequest(http.MethodGet, linksPath, nil))
+	if public.Code != 303 || public.Header().Get("Location") != "/login?redirect=%2Foauth%2Fmcp%2Flinks" {
+		t.Fatalf("anonymous links = %d", public.Code)
+	}
+	if links := send(http.MethodGet, linksPath, "", "", true); links.Code != 200 ||
+		!strings.Contains(links.Body.String(), unlockPath) || !strings.Contains(links.Body.String(), "Locked") {
+		t.Fatalf("owner links = %d", links.Code)
+	}
+	hash, err := a.hash.Hash(t.Context(), adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := auth.User{ID: uuid.New(), Email: "other-mcp@example.invalid", PasswordHash: hash, Role: auth.RoleUser,
+		Locale: "en", Timezone: "UTC", CreatedAt: a.clock.Now()}
+	if err := a.store.CreateUser(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	login := a.do(request{method: http.MethodPost, path: "/api/v1/auth/login", body: map[string]string{"email": other.Email, "password": adminPassword}})
+	if login.sessionCookie() == nil {
+		t.Fatalf("other user login = %d", login.Status)
+	}
+	otherRequest := httptest.NewRequest(http.MethodGet, linksPath, nil)
+	otherRequest.AddCookie(login.sessionCookie())
+	isolated := httptest.NewRecorder()
+	router.ServeHTTP(isolated, otherRequest)
+	if isolated.Code != 200 || !strings.Contains(isolated.Body.String(), "You have no active links") ||
+		strings.Contains(isolated.Body.String(), grant.LinkID.String()) {
+		t.Fatalf("other user links = %d", isolated.Code)
+	}
+
 	if locked := call("list_connections", nil); locked.Code != 200 || !strings.Contains(locked.Body.String(), unlockPath) ||
 		strings.Contains(locked.Body.String(), "structuredContent") {
 		t.Fatal("locked link returned metadata or omitted its unlock URL")
@@ -221,10 +253,23 @@ func verifyMCPRead(t *testing.T, a *api, router http.Handler, cookie *http.Cooki
 	if opened := unlock(csrf, masterPassword); opened.Code != 200 {
 		t.Fatalf("reopen status = %d", opened.Code)
 	}
-	if revoked := change("revoke", csrf); revoked.Code != 303 || revoked.Header().Get("Location") != "/" {
+	if deleted := a.send(http.MethodDelete, sitesPath(space, site.String()), nil, cookie, csrf); deleted.Status != http.StatusNoContent {
+		t.Fatalf("delete selected site = %d", deleted.Status)
+	}
+	if links := send(http.MethodGet, linksPath, "", "", true); links.Code != 200 ||
+		!strings.Contains(links.Body.String(), unlockPath) || !strings.Contains(links.Body.String(), "Unlocked") {
+		t.Fatalf("link with no remaining sites = %d", links.Code)
+	}
+
+	if revoked := change("revoke", csrf); revoked.Code != 303 || revoked.Header().Get("Location") != "/oauth/mcp/links" {
 		t.Fatalf("revoke status = %d", revoked.Code)
 	}
 	if denied := call("list_connections", nil); denied.Code != 401 {
 		t.Fatalf("revoked bearer status = %d", denied.Code)
 	}
+	if links := send(http.MethodGet, linksPath, "", "", true); links.Code != 200 ||
+		!strings.Contains(links.Body.String(), "You have no active links") || strings.Contains(links.Body.String(), grant.LinkID.String()) {
+		t.Fatalf("links after revocation = %d", links.Code)
+	}
+
 }

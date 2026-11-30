@@ -2,9 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/fprambs/transferly/internal/adapters/store/postgres/db"
 	"github.com/fprambs/transferly/internal/core/mcpaccess"
@@ -67,6 +69,28 @@ func (s *Store) MCPLinkScope(ctx context.Context, id, user uuid.UUID, client str
 		targets = append(targets, mcpaccess.Target{WorkspaceID: row.WorkspaceID, SiteID: row.SiteID})
 	}
 	return mcpaccess.NewScope(user, targets), nil
+}
+
+// ListMCPLinks returns the owner's active approvals even if their targets were deleted.
+func (s *Store) ListMCPLinks(ctx context.Context, user uuid.UUID, client string) ([]mcpaccess.Link, error) {
+	rows, err := s.queries.OwnedMCPLinks(ctx, db.OwnedMCPLinksParams{UserID: user, ClientID: client})
+	if err != nil {
+		return nil, err
+	}
+	links := make([]mcpaccess.Link, 0, len(rows))
+	for _, row := range rows {
+		links = append(links, mcpaccess.Link{ID: row.ID, CreatedAt: row.CreatedAt})
+	}
+	return links, nil
+}
+
+// CheckMCPLink verifies current ownership without requiring an existing target.
+func (s *Store) CheckMCPLink(ctx context.Context, link, user uuid.UUID, client string) error {
+	_, err := s.queries.OwnedMCPLink(ctx, db.OwnedMCPLinkParams{ID: link, UserID: user, ClientID: client})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return mcpaccess.ErrUnavailable
+	}
+	return err
 }
 
 // RevokeMCPLink disables an active link owned by the given user.
