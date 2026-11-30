@@ -59,7 +59,6 @@
     "notSignedOut": "Could not sign out: {reason}",
     "notSaved": "The settings could not be kept: {reason}",
     "keysSites": "Enter open · w workspace · / commands · ? help · q quit",
-    "comingSoon": "Coming soon.",
     "keysExplorer": "F1 Help · Tab Panel · Enter Open · F3 View · F4 Edit · F5 Copy · F6 Rename · F7 Folder · F8 Delete · F9 Menu · F10 Quit",
     "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help"
   },
@@ -332,6 +331,7 @@
     "clear": "clear the marks, then the filter",
     "mkdir": "new folder",
     "rename": "rename",
+    "edit": "edit a file in the external editor",
     "contextMenu": "open the context menu",
     "copyPath": "copy the path",
     "details": "show entry details",
@@ -384,6 +384,13 @@
   "errorNext": {
     "invalid_path": "Rename it on the server with another tool to remove characters such as tabs or line breaks."
   },
+  "edit": {
+    "title": "Edit file",
+    "conflict": "The file changed on the server since you opened it. Overwrite?",
+    "keys": "Enter overwrite · Esc keep the server copy",
+    "unchanged": "No changes",
+    "saved": "Saved {name}"
+  },
   "preview": {
     "file": "File",
     "text": "Text",
@@ -407,6 +414,7 @@
     "noMatches": "no matches"
   },
   "errors": {
+    "editor_failed": "The editor could not open the file or exited with an error.",
     "preview_unreadable": "The workbook could not be read.",
     "invalid_path": "The name has an invalid character.",
     "vault_locked": "The vault is locked: unlock it to open the site.",

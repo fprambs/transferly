@@ -2,7 +2,7 @@
 //! finished effect or of the clock, lets the interface handle it, and runs the effects it returns as tasks that report back as events.
 //! It never awaits the network itself, so drawing never stops.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use url::Url;
 
 use super::app::{App, Effect, Event, Failure};
 use super::explorer::{Entry, Kind, ListingTicket, Op};
+use super::home::edit::{self, Draft, File, Outcome, RemoteFile};
 use super::home::{Call, CallError, PREVIEW_LIMIT, Reply, Session, Side};
 use super::transfers::{Direction, Job};
 use crate::api::Api;
@@ -31,6 +32,9 @@ pub type Events<'a> = Pin<Box<dyn Stream<Item = Event> + 'a>>;
 /// How many results of effects may wait to be handled.
 const RESULTS: usize = 64;
 
+/// Runs an editor while it owns the terminal.
+pub type Editor = dyn Fn(&Path) -> io::Result<()> + Send + Sync;
+
 /// What the effects reach outside the interface.
 pub struct Ports {
     /// The configuration file.
@@ -43,6 +47,8 @@ pub struct Ports {
     pub copy: Arc<dyn Fn(&str) + Send + Sync>,
     /// Changes whether the terminal captures mouse input.
     pub mouse: Arc<dyn Fn(bool) + Send + Sync>,
+    /// Opens a file in the editor and waits for it to exit.
+    pub edit: Arc<Editor>,
     /// Address the listener of the callback takes.
     pub listen_on: String,
     /// How long to wait for the browser.
@@ -58,6 +64,10 @@ pub struct Ports {
 /// # Errors
 ///
 /// Drawing on the terminal fails.
+///
+/// # Panics
+///
+/// The editor task panics or is cancelled, or the configured tick interval is zero.
 #[allow(
     clippy::too_many_lines,
     reason = "one arm per effect, each a few lines"
@@ -77,6 +87,9 @@ pub async fn run(
     let mut effects = app.start();
     loop {
         for effect in effects.drain(..) {
+            if matches!(&effect, Effect::SaveEdit(..) | Effect::Transfer(..)) {
+                moving.retain(|_, task| !task.is_finished());
+            }
             match effect {
                 Effect::Quit => {
                     stop(&mut listener);
@@ -182,9 +195,42 @@ pub async fn run(
                     )));
                 }
                 Effect::StopStream => stop(&mut stream),
+                Effect::Edit(session, file) => {
+                    let editor = ports.edit.clone();
+                    let outcome =
+                        tokio::task::spawn_blocking(move || run_editor(editor.as_ref(), file))
+                            .await
+                            .expect("the editor task");
+                    let results = results.clone();
+                    tokio::spawn(async move {
+                        let outcome = match outcome {
+                            Ok(EditedFile::Changed(draft, size)) => {
+                                check_edit(&session, draft, size).await
+                            }
+                            Ok(EditedFile::Complete(outcome)) => Ok(outcome),
+                            Err(error) => Err(error),
+                        };
+                        let reply = Reply::Edit(session, edit::Reply::Edited(outcome));
+                        let _ = results.send(Event::Replied(reply)).await;
+                    });
+                }
+                Effect::DiscardEdit(draft) => drop(draft),
+                Effect::SaveEdit(session, job, draft) => {
+                    let results = results.clone();
+                    moving.insert(
+                        job.id,
+                        tokio::spawn(async move {
+                            let outcome = transfer(&session, &job).await;
+                            let name = draft.remote.entry.name.clone();
+                            drop(draft);
+                            let reply =
+                                Reply::Edit(session, edit::Reply::Saved(job.id, name, outcome));
+                            let _ = results.send(Event::Replied(reply)).await;
+                        }),
+                    );
+                }
                 Effect::Transfer(session, job, side) => {
                     let (results, id) = (results.clone(), job.id);
-                    moving.retain(|_, task| !task.is_finished());
                     moving.insert(
                         id,
                         tokio::spawn(async move {
@@ -374,6 +420,10 @@ async fn local_prefix(path: &str) -> Result<(Vec<u8>, bool), CallError> {
 async fn perform(session: &Session, call: Call) -> Reply {
     let api = Api::new(session.server.clone()).with_token(&session.token);
     match call {
+        Call::PrepareEdit(remote) => Reply::Edit(
+            session.clone(),
+            edit::Reply::Ready(prepare_edit(session, remote).await),
+        ),
         Call::Preview {
             request,
             remote,
@@ -583,6 +633,96 @@ fn disk(error: &std::io::Error) -> CallError {
         message: error.to_string(),
         ..Default::default()
     }
+}
+
+/// Downloads the whole remote file into a private directory, retaining its basename for the editor.
+async fn prepare_edit(session: &Session, remote: RemoteFile) -> Result<Box<Draft>, CallError> {
+    let directory = tempfile::tempdir().map_err(io_failure)?;
+    let name = Path::new(&remote.entry.name)
+        .file_name()
+        .unwrap_or(std::ffi::OsStr::new("file"));
+    let path = directory.path().join(name);
+    let job = Job {
+        id: uuid::Uuid::new_v4(),
+        direction: Direction::Download,
+        workspace: remote.workspace,
+        site: remote.site,
+        local: path.clone(),
+        remote: remote.path.clone(),
+        mode: "overwrite".to_owned(),
+        from: 0,
+        side: Side::Right,
+        folder: false,
+    };
+    move_bytes(session, &job).await?;
+    Ok(Box::new(Draft {
+        remote,
+        path,
+        _directory: Arc::new(directory),
+    }))
+}
+
+/// The disk-side result of editing, before checking the server.
+enum EditedFile {
+    /// No server check is needed after the editor exits.
+    Complete(Outcome),
+    /// A temporary copy changed, with its new size.
+    Changed(Box<Draft>, u64),
+}
+
+/// Runs the terminal port and compares the size and modification date of a temporary copy.
+fn run_editor(edit: &Editor, file: File) -> Result<EditedFile, CallError> {
+    match file {
+        File::Local(path) => edit(&path)
+            .map(|()| EditedFile::Complete(Outcome::Local))
+            .map_err(editor_failure),
+        File::Remote(draft) => {
+            let before = std::fs::metadata(&draft.path).map_err(io_failure)?;
+            edit(&draft.path).map_err(editor_failure)?;
+            let after = std::fs::metadata(&draft.path).map_err(io_failure)?;
+            if before.len() == after.len() && before.modified().ok() == after.modified().ok() {
+                Ok(EditedFile::Complete(Outcome::Unchanged))
+            } else {
+                Ok(EditedFile::Changed(draft, after.len()))
+            }
+        }
+    }
+}
+
+/// Gives failures from the editor a translated explanation.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "it is passed to map_err, which gives the error by value"
+)]
+fn editor_failure(error: io::Error) -> CallError {
+    CallError {
+        code: Some("editor_failed".to_owned()),
+        message: error.to_string(),
+        ..Default::default()
+    }
+}
+
+/// Checks the current server version, including deletion or replacement by a different entry type.
+async fn check_edit(session: &Session, draft: Box<Draft>, size: u64) -> Result<Outcome, CallError> {
+    let remote = &draft.remote;
+    let entries = Api::new(session.server.clone())
+        .with_token(&session.token)
+        .list(
+            &remote.workspace.to_string(),
+            &remote.site.to_string(),
+            &remote.parent,
+        )
+        .await
+        .map_err(failure)?;
+    let conflict = !entries
+        .into_iter()
+        .map(entry)
+        .any(|current| current == remote.entry);
+    Ok(Outcome::Changed {
+        draft,
+        size,
+        conflict,
+    })
 }
 
 /// The entries of a folder of the local disk; an entry whose details cannot be read is shown without them.
@@ -1150,6 +1290,22 @@ mod tests {
                 .await
                 .is_err()
         );
+
+        let token_path = dir.path().join(secrets::FILE_NAME);
+        std::fs::write(token_path, "not = [toml").expect("a broken token file");
+        let broken_tokens = Arc::from(secrets::open(
+            dir.path(),
+            Err(keyring_core::Error::NoDefaultStore),
+        ));
+        let error = logout(&session, broken_tokens, config_path.clone())
+            .await
+            .expect_err("the token could not be deleted");
+        assert!(
+            error
+                .message
+                .starts_with("the file of tokens is not valid:")
+        );
+
         std::fs::write(&config_path, "not = [toml").expect("a broken configuration");
         assert!(
             logout(&session, tokens.clone(), config_path.clone())
@@ -1161,6 +1317,30 @@ mod tests {
         std::fs::remove_file(&config_path).expect("removed");
         save_settings(&config_path, crate::config::Settings::default()).expect("kept");
         assert!(config_path.exists());
+    }
+
+    /// The editor port receives a local file in place and reports a launch failure.
+    #[test]
+    fn runs_the_local_editor() {
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "old").expect("file");
+        let expected_path = path.clone();
+        assert!(matches!(
+            run_editor(
+                &move |file| {
+                    assert_eq!(file, expected_path.as_path());
+                    std::fs::write(file, "edited")
+                },
+                File::Local(path.clone()),
+            ),
+            Ok(EditedFile::Complete(Outcome::Local))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), "edited");
+        assert!(matches!(
+            run_editor(&|_| Err(io::ErrorKind::NotFound.into()), File::Local(path)),
+            Err(error) if error.code.as_deref() == Some("editor_failed")
+        ));
     }
 
     /// Preview reads are bounded on disk and use an untracked Range on the server.

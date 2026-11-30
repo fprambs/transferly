@@ -109,6 +109,16 @@ pub enum Event {
 /// What the runtime must do for the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    /// Open a file in the editor and inspect it on return.
+    Edit(Session, super::home::edit::File),
+    /// Remove an edited copy without uploading it.
+    DiscardEdit(Box<super::home::edit::Draft>),
+    /// Upload an edited file through the transfers queue.
+    SaveEdit(
+        Session,
+        super::transfers::Job,
+        Box<super::home::edit::Draft>,
+    ),
     /// Check that a server is a Transferly server.
     Probe(Url),
     /// Start the listener on 127.0.0.1 and wait for an answer with this state.
@@ -319,6 +329,11 @@ impl App {
         let mut effects = Vec::new();
         for ask in asks {
             match ask {
+                Ask::Edit(file) => effects.push(Effect::Edit(session.clone(), file)),
+                Ask::DiscardEdit(draft) => effects.push(Effect::DiscardEdit(draft)),
+                Ask::SaveEdit(job, draft) => {
+                    effects.push(Effect::SaveEdit(session.clone(), job, draft));
+                }
                 Ask::Call(call) => effects.push(Effect::Call(session.clone(), call)),
                 Ask::Local { side, op } => effects.push(Effect::Local { side, op }),
                 Ask::Stream => effects.push(Effect::Stream(session.clone())),

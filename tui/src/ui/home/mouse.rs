@@ -222,6 +222,12 @@ impl Home {
                 &look.messages.get("copy.keys"),
                 &[KeyCode::Enter, KeyCode::Right, KeyCode::Esc],
             ),
+            Overlay::EditConflict(..) => footer_key(
+                super::edit::conflict_area(area),
+                position,
+                &look.messages.get("edit.keys"),
+                &[KeyCode::Enter, KeyCode::Esc],
+            ),
             Overlay::Cancel { .. } => footer_key(
                 Self::cancel_area(area),
                 position,

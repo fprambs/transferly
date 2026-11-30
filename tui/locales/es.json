@@ -59,7 +59,6 @@
     "notSignedOut": "No se pudo cerrar la sesión: {reason}",
     "notSaved": "No se pudieron guardar los ajustes: {reason}",
     "keysSites": "Enter abrir · w workspace · / comandos · ? ayuda · q salir",
-    "comingSoon": "Próximamente.",
     "keysExplorer": "F1 Ayuda · Tab Panel · Enter Abrir · F3 Ver · F4 Editar · F5 Copiar · F6 Renombrar · F7 Carpeta · F8 Borrar · F9 Menú · F10 Salir",
     "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda"
   },
@@ -332,6 +331,7 @@
     "clear": "limpiar las marcas y luego el filtro",
     "mkdir": "carpeta nueva",
     "rename": "renombrar",
+    "edit": "editar un archivo en el editor externo",
     "contextMenu": "abrir el menú contextual",
     "copyPath": "copiar la ruta",
     "details": "mostrar los detalles de la entrada",
@@ -384,6 +384,13 @@
   "errorNext": {
     "invalid_path": "Cambia el nombre en el servidor con otra herramienta para quitar caracteres como tabulaciones o saltos de línea."
   },
+  "edit": {
+    "title": "Editar archivo",
+    "conflict": "El archivo cambió en el servidor desde que lo abriste. ¿Sobrescribir?",
+    "keys": "Enter sobrescribir · Esc conservar la copia del servidor",
+    "unchanged": "Sin cambios",
+    "saved": "Se guardó {name}"
+  },
   "preview": {
     "file": "Archivo",
     "text": "Texto",
@@ -407,6 +414,7 @@
     "noMatches": "sin coincidencias"
   },
   "errors": {
+    "editor_failed": "El editor no pudo abrir el archivo o terminó con un error.",
     "preview_unreadable": "No se pudo leer el libro.",
     "invalid_path": "El nombre tiene un carácter inválido.",
     "vault_locked": "El vault está bloqueado: desbloquéalo para abrir el sitio.",
