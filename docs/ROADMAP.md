@@ -495,11 +495,11 @@ Revisado contra el código el 2026-11-24. Solo el middleware `authenticate` (`tr
 
 ### T5. Instalación con un comando (1 semana)
 
-- [ ] cargo-dist en la CI de releases: Linux x86_64 y aarch64 (musl), macOS x86_64 y arm64, Windows x86_64; sumas de verificación
-- [ ] Instaladores `curl -LsSf https://github.com/fprambs/transferly/releases/latest/download/transferly-tui-installer.sh | sh` e `irm …/transferly-tui-installer.ps1 | iex`
-- [ ] `scripts/release.sh` sube también la versión de `tui/Cargo.toml`; mismo tag que el servidor
-- [ ] Actualizaciones con `axoupdater` como librería y el recibo de instalación: comprobación en segundo plano una vez al día (guardada en la carpeta de configuración, sin red falla en silencio, solo contacta github.com); línea discreta en la barra de estado ("v1.5.0 disponible, U para actualizar", y si el servidor es más viejo, avisarlo); **U** confirma, restaura la terminal, instala, informa y pide reiniciar; `transferly-tui update [--version X.Y.Z] [--match-server]`; sin recibo (instalado con `cargo install`, un gestor de paquetes o a mano) solo avisa; `check_updates = false` o `TRANSFERLY_TUI_NO_UPDATE_CHECK=1` lo apagan. Tests contra un servidor local con la estructura de GitHub Releases y `AXOUPDATER_GITHUB_TOKEN` en CI
-- [ ] README: sección "Usar desde la terminal"
+- [x] cargo-dist en la CI de releases: Linux x86_64 y aarch64 (musl), macOS x86_64 y arm64, Windows x86_64; sumas de verificación
+- [x] Instaladores `curl -LsSf https://github.com/fprambs/transferly/releases/latest/download/transferly-tui-installer.sh | sh` e `irm …/transferly-tui-installer.ps1 | iex`
+- [x] `scripts/release.sh` sube también la versión de `tui/Cargo.toml`; mismo tag que el servidor
+- [x] Actualizaciones con `axoupdater` como librería y el recibo de instalación: comprobación en segundo plano una vez al día (guardada en la carpeta de configuración, sin red falla en silencio, solo contacta github.com); línea discreta en la barra de estado ("v1.5.0 disponible, U para actualizar", y si el servidor es más viejo, avisarlo); **U** confirma, restaura la terminal, instala, informa y pide reiniciar; `transferly-tui update [--version X.Y.Z] [--match-server]`; sin recibo (instalado con `cargo install`, un gestor de paquetes o a mano) solo avisa; `check_updates = false` o `TRANSFERLY_TUI_NO_UPDATE_CHECK=1` lo apagan. Tests contra un servidor local con la estructura de GitHub Releases y `AXOUPDATER_GITHUB_TOKEN` en CI — hecho sin `axoupdater`, que arrastra OpenSSL (prohibido por `make tui-deny`): `tui/src/update.rs` pregunta a la API de releases de GitHub una vez al día (`update_checked_at` en la configuración, en silencio si falla), avisa en la pantalla principal, y `/update` o `transferly-tui update` ejecutan el instalador publicado
+- [x] README: sección "Usar desde la terminal"
 
 ### T6. Revisión de seguridad del bloque (3 a 4 días)
 

@@ -60,7 +60,8 @@
     "notSaved": "The settings could not be kept: {reason}",
     "keysSites": "Enter open · w workspace · / commands · ? help · q quit · Ctrl+K Palette",
     "keysExplorer": "F1 Help · Tab Panel · Enter Open · F3 View · F4 Edit · F5 Copy · F6 Rename · F7 Folder · F8 Delete · F9 Menu · F10 Quit · Ctrl+K Palette",
-    "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help · Ctrl+K Palette"
+    "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help · Ctrl+K Palette",
+    "updateAvailable": "transferly-tui {version} is available: /update installs it"
   },
   "folders": {
     "toggle": "Toggle folder bookmark",
@@ -94,7 +95,8 @@
     "keys": "every key of the screen",
     "logout": "sign this terminal out",
     "quit": "close transferly-tui",
-    "transfers": "the transfers, in front"
+    "transfers": "the transfers, in front",
+    "update": "close and install the latest release"
   },
   "sshImport": {
     "title": "Import ~/.ssh/config",

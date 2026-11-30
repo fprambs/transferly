@@ -45,7 +45,7 @@ pub(super) use preview::PREVIEW_LIMIT;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The commands of the command line, in the order they are listed.
-pub const COMMANDS: [&str; 13] = [
+pub const COMMANDS: [&str; 14] = [
     "config",
     "theme",
     "language",
@@ -58,6 +58,7 @@ pub const COMMANDS: [&str; 13] = [
     "transfers",
     "keys",
     "logout",
+    "update",
     "quit",
 ];
 
@@ -439,6 +440,8 @@ pub enum Ask {
     Leave(Option<String>),
     /// Close the client.
     Quit,
+    /// Close the client and install the latest release.
+    Update,
 }
 
 /// The panel with the focus.
@@ -1930,6 +1933,7 @@ impl Home {
                 });
                 Vec::new()
             }
+            "update" => vec![Ask::Update],
             "logout" => {
                 self.say(look.messages.get("main.signingOut"), false);
                 vec![Ask::Logout]

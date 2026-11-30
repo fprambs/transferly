@@ -60,7 +60,8 @@
     "notSaved": "No se pudieron guardar los ajustes: {reason}",
     "keysSites": "Enter abrir · w workspace · / comandos · ? ayuda · q salir · Ctrl+K Paleta",
     "keysExplorer": "F1 Ayuda · Tab Panel · Enter Abrir · F3 Ver · F4 Editar · F5 Copiar · F6 Renombrar · F7 Carpeta · F8 Borrar · F9 Menú · F10 Salir · Ctrl+K Paleta",
-    "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda · Ctrl+K Paleta"
+    "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda · Ctrl+K Paleta",
+    "updateAvailable": "transferly-tui {version} está disponible: /update la instala"
   },
   "folders": {
     "toggle": "Añadir o quitar marcador de carpeta",
@@ -94,7 +95,8 @@
     "keys": "todas las teclas de la pantalla",
     "logout": "cerrar la sesión de esta terminal",
     "quit": "cerrar transferly-tui",
-    "transfers": "las transferencias, al frente"
+    "transfers": "las transferencias, al frente",
+    "update": "cerrar e instalar la última versión"
   },
   "sshImport": {
     "title": "Importar ~/.ssh/config",

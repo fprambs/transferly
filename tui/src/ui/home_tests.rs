@@ -3373,6 +3373,24 @@ mod interface {
         nothing(&app.handle(reply(current, Ok(vec![]))), "");
     }
 
+    /// /update closes the interface to install the latest release, and a check that ends before the main screen says nothing.
+    #[test]
+    fn closes_to_update() {
+        let mut waiting = App::new(kept("bad address"));
+        nothing(
+            &waiting.handle(Event::UpdateAvailable(Some("99.0.0".to_owned()))),
+            "",
+        );
+        let mut app = App::new(kept("https://files.example.com"));
+        let _ = app.start();
+        assert_eq!(run(&mut app, "update"), vec![Effect::Quit]);
+        assert!(app.update_requested());
+        let mut quiet = kept("https://files.example.com");
+        quiet.settings.check_updates = false;
+        let effects = App::new(quiet).start();
+        assert!(!effects.contains(&Effect::CheckUpdates));
+    }
+
     /// A kept session opens the main screen and loads it; its replies change it and its asks become effects.
     #[test]
     fn drives_the_main_screen() {
@@ -3387,10 +3405,17 @@ mod interface {
                     side: Side::Left,
                     op: Op::Home
                 }])
-                .chain([Effect::Stream(session.clone())])
+                .chain([Effect::Stream(session.clone()), Effect::CheckUpdates])
                 .collect::<Vec<_>>()
         );
         nothing(&app.start(), "");
+        nothing(&app.handle(Event::UpdateAvailable(None)), "");
+        nothing(
+            &app.handle(Event::UpdateAvailable(Some("99.0.0".to_owned()))),
+            "",
+        );
+        assert!(text(&app).contains("99.0.0 is available"));
+        assert!(!app.update_requested());
         app.handle(Event::Replied(Reply::Me(Ok(user("es", "nord")))));
         assert_eq!(
             (app.look().messages.language(), app.look().theme.as_str()),

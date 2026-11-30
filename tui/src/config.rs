@@ -39,6 +39,9 @@ pub struct Config {
     /// Bookmarks and recent folders keyed by server origin and account email.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folders: FolderAccounts,
+    /// When the client last asked GitHub for a newer release, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_checked_at: Option<i64>,
 }
 
 /// Folder histories grouped by server origin, then by account email.
