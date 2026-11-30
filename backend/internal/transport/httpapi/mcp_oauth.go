@@ -14,12 +14,12 @@ import (
 // mcpTokenPath is the OAuth token endpoint for the MCP authorization server.
 const mcpTokenPath = "/oauth/mcp/token"
 
-// mcpAwareAuthentication keeps the token endpoint outside Transferly session authentication.
+// mcpAwareAuthentication keeps MCP machine endpoints outside Transferly session authentication.
 func mcpAwareAuthentication(d Deps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		session := authenticate(d.Auth, d.Vault, d.Logger)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if d.MCPOAuth != nil && d.Limits.MCPToken != nil && r.Method == http.MethodPost && r.URL.Path == mcpTokenPath {
+			if d.MCPOAuth != nil && d.Limits.MCPToken != nil && r.Method == http.MethodPost && (r.URL.Path == mcpTokenPath || r.URL.Path == mcpResourcePath) {
 				next.ServeHTTP(w, r)
 				return
 			}

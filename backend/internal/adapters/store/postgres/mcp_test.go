@@ -266,6 +266,13 @@ func TestMCPOAuth(t *testing.T) {
 		t.Fatal("refresh rotation failed", err)
 	}
 	reject(oauth.Refresh(ctx, client.ID, client.Resource, first.Refresh))
+	grant, err := oauth.VerifyAccess(ctx, second.Access)
+	if err != nil || grant.LinkID != link || grant.UserID != user || grant.ClientID != client.ID {
+		t.Fatal("rotated access token did not resolve to its link", err)
+	}
+	if _, err := oauth.VerifyAccess(ctx, first.Access); err != mcpaccess.ErrInvalidAuthorization {
+		t.Fatal("rotated-out access token was accepted", err)
+	}
 	hash := sha256.Sum256([]byte(second.Access))
 	check := db.ActiveMCPAccessTokenParams{AccessHash: hash[:], Resource: client.Resource, CheckedAt: oauth.Clock.Now()}
 	if token, err := queries.ActiveMCPAccessToken(ctx, check); err != nil || token.UserID != user {
@@ -274,5 +281,11 @@ func TestMCPOAuth(t *testing.T) {
 	check.AccessHash = []byte(second.Access)
 	if _, err := queries.ActiveMCPAccessToken(ctx, check); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("raw credential returned a token or unexpected error")
+	}
+	if err := store.RevokeMCPLink(ctx, link, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oauth.VerifyAccess(ctx, second.Access); err != mcpaccess.ErrInvalidAuthorization {
+		t.Fatal("revoked access token was accepted", err)
 	}
 }
