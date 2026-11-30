@@ -1,6 +1,6 @@
 //! Styled controls with shared rendering and mouse hit testing.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyEvent;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
@@ -69,13 +69,13 @@ impl Bar {
     /// Builds a shortcut row from localized items, stopping at the first item that does not fit.
     pub(super) fn shortcuts(
         labels: &str,
-        codes: &[KeyCode],
+        keys: impl IntoIterator<Item = KeyEvent>,
         mut width: usize,
         look: &Look,
     ) -> Self {
         let mut bar = Self::default();
         let separator = " │ ";
-        for (item, &code) in labels.split(" · ").zip(codes) {
+        for (item, key) in labels.split(" · ").zip(keys) {
             let split = if item.starts_with("[ ] ") {
                 "[ ]".len()
             } else {
@@ -83,16 +83,9 @@ impl Bar {
             };
             let (label, action) = item.split_at(split);
             let action = action.trim_start();
-            let spans = vec![
-                Span::raw(format!("{label} "))
-                    .fg(look.palette.ink)
-                    .bg(look.palette.accent)
-                    .bold(),
-                Span::raw(format!(" {action}")).fg(look.palette.text),
-            ];
             let separated = !bar.items.is_empty();
             let separator_width = usize::from(separated) * Span::raw(separator).width();
-            let used = spans.iter().map(Span::width).sum::<usize>() + separator_width;
+            let used = Span::raw(label).width() + Span::raw(action).width() + 2 + separator_width;
             if used > width {
                 break;
             }
@@ -100,7 +93,16 @@ impl Bar {
             if separated {
                 bar.separate(separator, look);
             }
-            bar.push(code.into(), spans);
+            bar.push(
+                key,
+                vec![
+                    Span::raw(format!("{label} "))
+                        .fg(look.palette.ink)
+                        .bg(look.palette.accent)
+                        .bold(),
+                    Span::raw(format!(" {action}")).fg(look.palette.text),
+                ],
+            );
         }
         bar
     }

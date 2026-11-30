@@ -27,6 +27,7 @@ mod context_menu;
 pub mod edit;
 mod folders;
 mod mouse;
+mod palette;
 mod preview;
 mod sites;
 
@@ -36,6 +37,7 @@ use crate::api::{HostKey, TrustMode};
 use crate::config::{Colors, EnterOnFile, FolderHistory};
 use crate::i18n::Language;
 pub use folders::FolderPicker;
+pub use palette::CommandPalette;
 pub(super) use preview::PREVIEW_LIMIT;
 
 /// The version of this client.
@@ -462,6 +464,8 @@ pub enum Overlay {
         /// The chosen match.
         selected: usize,
     },
+    /// The searchable shortcuts, commands and destinations.
+    Palette(CommandPalette),
     /// A filterable list of saved folders.
     Folders(FolderPicker),
     /// The settings.
@@ -784,6 +788,7 @@ impl Home {
                 | Overlay::Password { input, .. },
             ) => input.insert(text),
             Some(Overlay::Folders(picker)) => picker.paste(text),
+            Some(Overlay::Palette(picker)) => picker.paste(text),
             Some(Overlay::Prompt { answers, focus, .. }) => answers[*focus].insert(text),
             Some(Overlay::Help { filter, scroll }) => {
                 filter.insert(text);
@@ -1279,6 +1284,9 @@ impl Home {
             );
             return Vec::new();
         }
+        if self.open_palette(key) {
+            return Vec::new();
+        }
         if let Some(side) = self.focused_listing()
             && !matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
         {
@@ -1291,6 +1299,11 @@ impl Home {
         {
             return self.explorer_key(side, key, look);
         }
+        self.browse_key(key, look)
+    }
+
+    /// Routes shortcuts when the main panels are ready for browsing.
+    fn browse_key(&mut self, key: KeyEvent, look: &mut Look) -> Vec<Ask> {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('?') | KeyCode::F(1) => {
@@ -1599,6 +1612,7 @@ impl Home {
             } => self.host_key_key(key, side, site, shown, trusted),
             Overlay::Commands { input, selected } => self.commands_key(key, input, selected, look),
             Overlay::Folders(picker) => self.folders_key(key, picker, look),
+            Overlay::Palette(picker) => self.palette_key(key, picker, look),
             Overlay::Settings { selected } => self.settings_key(key, selected, look),
             Overlay::Choose {
                 what,
@@ -2194,6 +2208,7 @@ impl Home {
                 Self::render_commands(frame, input, *selected, look);
             }
             Some(Overlay::Folders(picker)) => self.render_folders(frame, picker, look),
+            Some(Overlay::Palette(picker)) => self.render_palette(frame, picker, look),
             Some(Overlay::Settings { selected }) => {
                 self.render_settings(frame, *selected, look);
             }
@@ -2437,7 +2452,11 @@ impl Home {
         };
         Bar::shortcuts(
             &look.messages.get(labels),
-            codes,
+            codes
+                .iter()
+                .copied()
+                .map(plain_key)
+                .chain([control_key('k')]),
             usize::from(area.width),
             look,
         )
@@ -2648,86 +2667,142 @@ fn active(palette: &Palette) -> Style {
     }
 }
 
+/// A help row and the canonical shortcut available from the main screen, if any.
+type HelpRow = (&'static str, &'static str, Option<KeyEvent>);
+
+/// Constructs the shortcut for a key without modifiers.
+const fn plain_key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// Constructs the shortcut for a key pressed with Control.
+const fn control_key(character: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL)
+}
+
 /// The keys of the help, grouped as the design groups them: the message of each group and its keys with the message of their action.
-const HELP: [(&str, &[(&str, &str)]); 6] = [
+const HELP: [(&str, &[HelpRow]); 6] = [
     (
         "help.everywhere",
         &[
-            ("?  F1", "help.help"),
-            ("transferly-tui privacy", "privacy.help"),
-            ("/", "help.commands"),
-            ("Tab  Shift+Tab", "help.focus"),
-            ("Ctrl+B", "help.sites"),
-            ("Ctrl+E", "help.log"),
-            ("T", "help.transfers"),
-            ("q  F10  Ctrl+C", "help.quit"),
+            ("?  F1", "help.help", Some(plain_key(KeyCode::F(1)))),
+            ("transferly-tui privacy", "privacy.help", None),
+            ("Ctrl+K", "palette.title", None),
+            ("/", "help.commands", Some(plain_key(KeyCode::Char('/')))),
+            (
+                "Tab  Shift+Tab",
+                "help.focus",
+                Some(plain_key(KeyCode::Tab)),
+            ),
+            ("Ctrl+B", "help.sites", Some(control_key('b'))),
+            ("Ctrl+E", "help.log", Some(control_key('e'))),
+            ("T", "help.transfers", Some(plain_key(KeyCode::Char('T')))),
+            (
+                "q  F10  Ctrl+C",
+                "help.quit",
+                Some(plain_key(KeyCode::F(10))),
+            ),
         ],
     ),
     (
         "help.sitesPanel",
         &[
-            ("↑ ↓  j k", "help.move"),
-            ("g G  Home End", "help.ends"),
-            ("→ l  ← h", "help.collections"),
-            ("Enter", "help.openSite"),
-            ("w", "help.workspace"),
-            ("S", "siteView.title"),
+            ("↑ ↓  j k", "help.move", Some(plain_key(KeyCode::Down))),
+            ("g G  Home End", "help.ends", Some(plain_key(KeyCode::Home))),
+            (
+                "→ l  ← h",
+                "help.collections",
+                Some(plain_key(KeyCode::Right)),
+            ),
+            ("Enter", "help.openSite", Some(plain_key(KeyCode::Enter))),
+            ("w", "help.workspace", Some(plain_key(KeyCode::Char('w')))),
+            ("S", "siteView.title", Some(plain_key(KeyCode::Char('S')))),
         ],
     ),
     (
         "help.explorer",
         &[
-            ("↑ ↓  j k", "help.move"),
-            ("PgUp PgDn  g G", "help.page"),
-            ("Enter  →  l", "help.enter"),
-            ("Backspace  ←  h", "help.up"),
-            ("Space  Insert", "help.mark"),
-            ("Ctrl+A", "help.markAll"),
-            ("Esc", "help.clear"),
-            ("n  F7", "help.mkdir"),
-            ("F2  F6", "help.rename"),
-            ("F4", "help.edit"),
-            ("F9", "help.contextMenu"),
-            ("y", "help.copyPath"),
-            ("i", "help.details"),
-            ("Delete  F8", "help.delete"),
-            ("f  Ctrl+F", "help.filter"),
-            (".", "help.hidden"),
-            ("s  S", "help.sort"),
-            ("r", "help.refresh"),
-            ("b", "folders.toggle"),
-            ("B", "folders.bookmarks"),
-            ("R", "folders.recentHelp"),
-            ("Ctrl+G", "help.goto"),
-            ("Ctrl+Y", "help.sync"),
-            ("o", "help.chooseSite"),
-            ("Ctrl+D", "help.disconnect"),
+            ("↑ ↓  j k", "help.move", Some(plain_key(KeyCode::Down))),
+            (
+                "PgUp PgDn  g G",
+                "help.page",
+                Some(plain_key(KeyCode::PageDown)),
+            ),
+            ("Enter  →  l", "help.enter", Some(plain_key(KeyCode::Enter))),
+            (
+                "Backspace  ←  h",
+                "help.up",
+                Some(plain_key(KeyCode::Backspace)),
+            ),
+            (
+                "Space  Insert",
+                "help.mark",
+                Some(plain_key(KeyCode::Insert)),
+            ),
+            ("Ctrl+A", "help.markAll", Some(control_key('a'))),
+            ("Esc", "help.clear", Some(plain_key(KeyCode::Esc))),
+            ("n  F7", "help.mkdir", Some(plain_key(KeyCode::F(7)))),
+            ("F2  F6", "help.rename", Some(plain_key(KeyCode::F(2)))),
+            ("F3", "help.view", Some(plain_key(KeyCode::F(3)))),
+            ("F5  c", "help.copy", Some(plain_key(KeyCode::F(5)))),
+            ("F4", "help.edit", Some(plain_key(KeyCode::F(4)))),
+            ("F9", "help.contextMenu", Some(plain_key(KeyCode::F(9)))),
+            ("y", "help.copyPath", Some(plain_key(KeyCode::Char('y')))),
+            ("i", "help.details", Some(plain_key(KeyCode::Char('i')))),
+            (
+                "Delete  F8",
+                "help.delete",
+                Some(plain_key(KeyCode::Delete)),
+            ),
+            (
+                "f  Ctrl+F",
+                "help.filter",
+                Some(plain_key(KeyCode::Char('f'))),
+            ),
+            (".", "help.hidden", Some(plain_key(KeyCode::Char('.')))),
+            ("s  S", "help.sort", Some(plain_key(KeyCode::Char('s')))),
+            ("r", "help.refresh", Some(plain_key(KeyCode::Char('r')))),
+            ("b", "folders.toggle", Some(plain_key(KeyCode::Char('b')))),
+            (
+                "B",
+                "folders.bookmarks",
+                Some(plain_key(KeyCode::Char('B'))),
+            ),
+            (
+                "R",
+                "folders.recentHelp",
+                Some(plain_key(KeyCode::Char('R'))),
+            ),
+            ("Ctrl+G", "help.goto", Some(control_key('g'))),
+            ("Ctrl+Y", "help.sync", Some(control_key('y'))),
+            ("o", "help.chooseSite", Some(plain_key(KeyCode::Char('o')))),
+            ("Ctrl+D", "help.disconnect", Some(control_key('d'))),
         ],
     ),
     (
         "help.commandLine",
         &[
-            ("↑ ↓", "help.choose"),
-            ("Tab", "help.complete"),
-            ("Enter", "help.run"),
+            ("↑ ↓", "help.choose", None),
+            ("Tab", "help.complete", None),
+            ("Enter", "help.run", None),
         ],
     ),
     (
         "help.popups",
         &[
-            ("Enter", "help.confirm"),
-            ("Esc", "help.back"),
-            ("← →", "help.change"),
-            ("y  n", "help.yesNo"),
+            ("Enter", "help.confirm", None),
+            ("Esc", "help.back", None),
+            ("← →", "help.change", None),
+            ("y  n", "help.yesNo", None),
         ],
     ),
     (
         "help.fields",
         &[
-            ("← → Home End", "help.cursor"),
-            ("Backspace  Delete", "help.erase"),
-            ("Ctrl+U  Ctrl+W", "help.clearWord"),
-            ("Shift+Ctrl+V", "help.paste"),
+            ("← → Home End", "help.cursor", None),
+            ("Backspace  Delete", "help.erase", None),
+            ("Ctrl+U  Ctrl+W", "help.clearWord", None),
+            ("Shift+Ctrl+V", "help.paste", None),
         ],
     ),
 ];
@@ -2745,7 +2820,7 @@ fn help_lines(filter: &str, look: &Look) -> Vec<Line<'static>> {
     for (group, keys) in HELP {
         let rows: Vec<Line> = keys
             .iter()
-            .map(|(key, action)| (*key, m.get(action)))
+            .map(|(key, action, _)| (*key, m.get(action)))
             .filter(|(key, action)| {
                 wanted.is_empty()
                     || key.to_lowercase().contains(&wanted)

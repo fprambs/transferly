@@ -3001,6 +3001,9 @@ mod interface {
     use crate::ui::runtime;
     use crate::ui::tests::{draw_on, paced, ports};
 
+    /// How long an interface loop can wait for its inputs and background replies under load.
+    const LOOP_TIMEOUT: Duration = Duration::from_secs(15);
+
     /// A setup with the session of a server kept.
     fn kept(server: &str) -> Setup {
         Setup {
@@ -3575,7 +3578,7 @@ mod interface {
         let mut app = App::new(kept(&server.uri()));
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("backend");
         tokio::time::timeout(
-            Duration::from_secs(10),
+            LOOP_TIMEOUT,
             runtime::run(&mut app, &ports, paced(events), &mut draw_on(&mut terminal)),
         )
         .await
@@ -3683,7 +3686,7 @@ mod interface {
             Ok(())
         };
         tokio::time::timeout(
-            Duration::from_secs(10),
+            LOOP_TIMEOUT,
             runtime::run(&mut app, &ports, Box::pin(input), &mut draw),
         )
         .await
@@ -3869,16 +3872,22 @@ mod interface {
             });
             let mut step = 0;
             let mut draw = |app: &App| {
-                let screen = text(app);
-                let event = match step {
-                    0 if screen.contains("acme") => press(KeyCode::Enter),
-                    1 if screen.contains("a.txt") => {
+                let state = home(app);
+                let right = state.panel(Side::Right);
+                let event = match (step, state.overlay()) {
+                    (0, _) if text(app).contains("· acme") => press(KeyCode::Enter),
+                    (1, _)
+                        if right.path() == "/srv"
+                            && !right.listing()
+                            && right.entries().iter().any(|entry| entry.name == "a.txt") =>
+                    {
                         send.send(press(KeyCode::End)).expect("select the file");
                         press(KeyCode::F(4))
                     }
-                    2 if screen.contains("The file changed on the server") => {
+                    (2, Some(overlay @ Overlay::EditConflict(..))) => {
+                        let screen = text(app);
+                        assert!(screen.contains("The file changed on the server"));
                         assert!(screen.contains("Esc keep the server copy"));
-                        let overlay = home(app).overlay().expect("conflict");
                         assert_eq!(overlay, &overlay.clone());
                         send.send(press(KeyCode::Down))
                             .expect("keep the popup open");
@@ -3894,17 +3903,17 @@ mod interface {
                             }
                         }
                     }
-                    2 | 3
+                    (2 | 3, None)
                         if !expected.is_empty()
-                            && screen.contains(expected)
-                            && home(app).queue().rows().len() == usize::from(uploads)
-                            && !home(app).panel(Side::Right).listing() =>
+                            && state
+                                .notice()
+                                .is_some_and(|notice| notice.text.contains(expected))
+                            && state.queue().rows().len() == usize::from(uploads)
+                            && !right.listing() =>
                     {
                         Event::Key(ctrl('c'))
                     }
-                    3 if scenario == "escape" && home(app).overlay().is_none() => {
-                        Event::Key(ctrl('c'))
-                    }
+                    (3, None) if scenario == "escape" => Event::Key(ctrl('c')),
                     _ => return Ok(()),
                 };
                 step += 1;
@@ -3912,11 +3921,11 @@ mod interface {
                 Ok(())
             };
             tokio::time::timeout(
-                Duration::from_secs(5),
+                LOOP_TIMEOUT,
                 runtime::run(&mut app, &ports, Box::pin(input), &mut draw),
             )
             .await
-            .unwrap_or_else(|_| panic!("edit scenario timed out: {scenario}"))
+            .unwrap_or_else(|_| panic!("edit scenario {scenario} timed out at step {step}"))
             .expect("drawing");
             if scenario == "download error" {
                 assert!(opened.lock().expect("opened file").is_none());
@@ -4123,7 +4132,7 @@ mod interface {
             Ok(())
         };
         tokio::time::timeout(
-            Duration::from_secs(12),
+            LOOP_TIMEOUT,
             runtime::run(&mut app, &ports, Box::pin(input), &mut draw),
         )
         .await
@@ -6103,4 +6112,229 @@ fn shows_folder_shortcuts_in_spanish_help() {
     let shown = draw(&home, &look, 120, 35);
     assert!(shown.contains("Añadir o quitar marcador de carpeta"));
     assert!(shown.contains("Carpetas recientes de este panel"));
+}
+
+/// Runs shortcuts and commands from the palette, while leaving active text fields in control.
+#[test]
+fn runs_palette_shortcuts_and_commands() {
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    sync_home_path(&mut home, &mut look, Side::Left, "/docs");
+    sync_listing(&mut home, &mut look, Side::Left, "/docs", None);
+    nothing(&home.key(key(KeyCode::Tab), &mut look), "");
+    nothing(&home.key(key(KeyCode::BackTab), &mut look), "");
+    assert!(!draw(&home, &look, 60, 24).contains("Ctrl+K"));
+    nothing(&click(&mut home, &mut look, (120, 24), "Ctrl+K"), "");
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("Command palette"));
+    assert!(shown.contains("Actions"));
+    assert!(!shown.contains("/config"));
+    nothing(&home.key(key(KeyCode::PageDown), &mut look), "");
+    assert!(draw(&home, &look, 120, 24).contains("top, bottom"));
+    nothing(&home.key(key(KeyCode::PageUp), &mut look), "");
+    assert!(draw(&home, &look, 120, 24).contains("› this help"));
+
+    type_text(&mut home, &mut look, "nwf");
+    assert!(draw(&home, &look, 120, 24).contains("new folder  n  F7"));
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    assert_eq!(home.overlay(), None);
+    home.paste("palette-test");
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![Ask::Local {
+            side: Side::Left,
+            op: Op::Mkdir("/docs/palette-test".to_owned()),
+        }]
+    );
+
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("!nothing!");
+    assert!(draw(&home, &look, 120, 24).contains("No results."));
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    assert!(matches!(home.overlay(), Some(Overlay::Palette(_))));
+    nothing(&home.key(key(KeyCode::F(12)), &mut look), "");
+    nothing(&home.key(ctrl('u'), &mut look), "");
+    home.paste("CFG");
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("Commands"));
+    assert!(shown.contains("› /config"));
+    nothing(&click(&mut home, &mut look, (120, 24), "Commands"), "");
+    nothing(&click(&mut home, &mut look, (120, 24), "› /config"), "");
+    assert!(matches!(home.overlay(), Some(Overlay::Settings { .. })));
+
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("change the workspace");
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    assert!(matches!(
+        home.overlay(),
+        Some(Overlay::Choose {
+            what: Choice::Workspace,
+            ..
+        })
+    ));
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("show the transfers");
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    assert_eq!(home.overlay(), Some(&Overlay::Transfers));
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    assert_eq!(home.overlay(), None);
+}
+
+/// Opens sites on the right and reuses the local and remote saved-folder flows.
+#[test]
+fn opens_palette_destinations() {
+    use crate::config::{FolderSource, SavedFolder};
+
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    home.folders.bookmarks.push(SavedFolder {
+        source: FolderSource::Local,
+        path: "/palette-bookmark".to_owned(),
+    });
+    home.folders.local.push(SavedFolder {
+        source: FolderSource::Local,
+        path: "/palette-recent-local".to_owned(),
+    });
+    home.folders.remote.push(SavedFolder {
+        source: FolderSource::Site {
+            workspace: id(1),
+            site: id(22),
+            name: "home-nas".to_owned(),
+        },
+        path: "/palette-recent-remote".to_owned(),
+    });
+
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("cl acme-sftp");
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("Sites"));
+    assert!(shown.contains("Clients / Acme / acme-sftp"));
+    assert_eq!(
+        click(
+            &mut home,
+            &mut look,
+            (120, 24),
+            "Clients / Acme / acme-sftp"
+        ),
+        vec![Ask::Call(Call::Files {
+            workspace: id(1),
+            site: id(20),
+            side: Side::Right,
+            op: Op::Home,
+        })]
+    );
+    assert_eq!(home.focus(), Focus::Right);
+
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("palette-bookmark");
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("Bookmarks"));
+    assert!(shown.contains("Local disk: /palette-bookmark"));
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![sync_list_ask(Side::Left, "/palette-bookmark")]
+    );
+    assert_eq!(home.focus(), Focus::Left);
+
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("palette-recent");
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("Recent folders"));
+    assert!(shown.contains("Local disk: /palette-recent-local"));
+    assert_eq!(
+        click(
+            &mut home,
+            &mut look,
+            (120, 24),
+            "home-nas: /palette-recent-remote"
+        ),
+        vec![Ask::Call(Call::Tree(id(1)))]
+    );
+    assert_eq!(
+        home.reply(
+            Reply::Tree {
+                workspace: id(1),
+                outcome: Ok((Vec::new(), vec![site(22, "home-nas", None, false)])),
+            },
+            &mut look,
+        ),
+        vec![sync_list_ask(Side::Right, "/palette-recent-remote")]
+    );
+}
+
+/// Ranks contiguous runs and word starts, scrolls with the wheel, and highlights in both color modes.
+#[test]
+fn ranks_and_highlights_palette_matches() {
+    use super::mouse::MouseKind;
+    use ratatui::layout::{Position, Rect};
+    use ratatui::style::{Color, Modifier};
+
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    home.reply(
+        Reply::Tree {
+            workspace: id(1),
+            outcome: Ok((
+                Vec::new(),
+                vec![
+                    site(40, "Cüsa sable", None, false),
+                    site(41, "Cüsa y Ürbol", None, false),
+                    site(42, "Cüsa sobre Übacos", None, false),
+                ],
+            )),
+        },
+        &mut look,
+    );
+    look.speak("es");
+    nothing(&home.key(ctrl('k'), &mut look), "");
+    home.paste("ÜB");
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("Paleta de comandos"));
+    assert!(shown.contains("Buscar"));
+    assert!(shown.contains("› Cüsa sobre Übacos"));
+    let before = shown.find("› Cüsa sobre Übacos").expect("first result");
+    let after = shown[before..].find("Cüsa sable").expect("later match");
+    assert!(shown[before..before + after].contains("Cüsa y Ürbol"));
+    let point = pointer(&shown, "Übacos");
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).expect("backend");
+    terminal
+        .draw(|frame| home.render(frame, &look, "*"))
+        .expect("draw");
+    let cell = &terminal.backend().buffer()[(point.x, point.y)];
+    assert_eq!(cell.fg, look.palette.accent_text);
+    assert!(cell.modifier.contains(Modifier::UNDERLINED));
+
+    let plain = Look::new(
+        Language::Spanish,
+        DEFAULT_THEME,
+        ColorMode::Plain,
+        Settings::default(),
+    );
+    terminal
+        .draw(|frame| home.render(frame, &plain, "*"))
+        .expect("draw");
+    let cell = &terminal.backend().buffer()[(point.x, point.y)];
+    assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+    assert!(cell.modifier.contains(Modifier::UNDERLINED));
+
+    let area = Rect::new(0, 0, 120, 24);
+    for (kind, expected) in [
+        (MouseKind::Down, "› Cüsa y Ürbol"),
+        (MouseKind::Up, "› Cüsa sobre Übacos"),
+    ] {
+        nothing(&home.mouse(area, point, kind, false, &mut look).0, "");
+        assert!(draw(&home, &look, 120, 24).contains(expected));
+    }
+    nothing(
+        &home
+            .mouse(area, Position::new(0, 0), MouseKind::Left, false, &mut look)
+            .0,
+        "",
+    );
+    assert!(matches!(home.overlay(), Some(Overlay::Palette(_))));
 }

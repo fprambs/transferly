@@ -101,6 +101,16 @@ impl Home {
         names.join(" / ")
     }
 
+    /// Displays a site with its collection path.
+    pub(super) fn site_label(&self, site: &Site) -> String {
+        let collection = self.collection_name(site.collection_id);
+        if collection.is_empty() {
+            site.name.clone()
+        } else {
+            format!("{collection} / {}", site.name)
+        }
+    }
+
     /// Resolves a site by its identity.
     fn managed_site(&self, id: Uuid) -> Option<&Site> {
         self.sites.iter().find(|site| site.id == id)
@@ -112,12 +122,7 @@ impl Home {
         self.sites
             .iter()
             .filter_map(|site| {
-                let collection = self.collection_name(site.collection_id);
-                let name = if collection.is_empty() {
-                    site.name.clone()
-                } else {
-                    format!("{collection} / {}", site.name)
-                };
+                let name = self.site_label(site);
                 let value = |name| site.config.get(name).cloned().unwrap_or_default();
                 let user = ["username", "access_key_id", "account_email", "account"]
                     .into_iter()
@@ -822,7 +827,7 @@ impl Home {
     fn site_bar(area: Rect, look: &Look) -> Bar {
         Bar::shortcuts(
             &look.messages.get("siteView.keys"),
-            &SHORTCUTS,
+            SHORTCUTS.map(KeyEvent::from),
             usize::from(area.width),
             look,
         )
