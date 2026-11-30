@@ -1128,6 +1128,12 @@ The site table with collection paths and search.
 
 ![app-sites](screens/app-sites.png)
 
+### app-ssh-import
+
+The SSH import picker with selected aliases, a jump host and an existing site.
+
+![app-ssh-import](screens/app-ssh-import.png)
+
 ### app-new-site
 
 The new site form drawn from the connector schema.
