@@ -78,6 +78,7 @@
     "keys": "↑↓ Elegir · Enter Abrir · Supr Quitar · Esc Cerrar"
   },
   "commands": {
+    "connect": "Conexión rápida",
     "import": "importar sitios SFTP desde ~/.ssh/config",
     "sites": "ver y administrar sitios",
     "title": "Comandos",
@@ -464,7 +465,17 @@
     "match": "coincidencia {current} de {total}",
     "noMatches": "sin coincidencias"
   },
+  "quick": {
+    "password": "Contraseña (opcional)",
+    "save": "Guardar en Quick connections",
+    "keys": "Tab Campo · Espacio Cambiar · Enter Conectar · Esc Cerrar",
+    "connecting": "Abriendo conexión…",
+    "workspace": "Elige primero un espacio de trabajo.",
+    "address": "Escribe una dirección SFTP, FTP o FTPS."
+  },
   "errors": {
+    "quick_username_required": "Añade el usuario a la dirección, antes de @.",
+    "quick_password_required": "Escribe una contraseña para la conexión temporal.",
     "ssh_import_config": "No se pudo leer la configuración SSH.",
     "ssh_import_key": "No se pudo leer la clave privada.",
     "editor_failed": "El editor no pudo abrir el archivo o terminó con un error.",

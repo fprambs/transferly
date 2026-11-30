@@ -29,6 +29,7 @@ mod folders;
 mod mouse;
 mod palette;
 mod preview;
+pub mod quick;
 mod sites;
 
 pub mod ssh_config;
@@ -44,7 +45,7 @@ pub(super) use preview::PREVIEW_LIMIT;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The commands of the command line, in the order they are listed.
-pub const COMMANDS: [&str; 12] = [
+pub const COMMANDS: [&str; 13] = [
     "config",
     "theme",
     "language",
@@ -52,6 +53,7 @@ pub const COMMANDS: [&str; 12] = [
     "server",
     "web",
     "sites",
+    "connect",
     "import",
     "transfers",
     "keys",
@@ -139,6 +141,10 @@ pub enum Call {
     Workspaces,
     /// The collections and sites of a workspace.
     Tree(Uuid),
+    /// Finds or creates a connection to the requested address.
+    QuickConnect(Uuid, Box<quick::Request>),
+    /// Closes a temporary connection in its workspace.
+    CloseQuick(Uuid, Uuid),
     /// The state of the vault.
     Vault,
     /// Unlock the vault with the master password.
@@ -307,6 +313,14 @@ pub enum Reply {
         /// Its collections and sites.
         outcome: Result<(Vec<Collection>, Vec<Site>), CallError>,
     },
+    /// The result of opening a saved or temporary connection.
+    QuickConnected(
+        Uuid,
+        Box<quick::Request>,
+        Result<Box<quick::Connected>, CallError>,
+    ),
+    /// The result of closing a temporary connection.
+    QuickClosed(Result<(), CallError>),
     /// The state of the vault.
     Vault(Result<VaultStatus, CallError>),
     /// Whether the vault was unlocked.
@@ -455,6 +469,8 @@ pub enum Choice {
 /// What is shown over the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Overlay {
+    /// The quick connection form.
+    Quick(Box<quick::Form>),
     /// Ask before overwriting a remotely changed file.
     EditConflict(Box<edit::Draft>, u64),
     /// The command line, with the matching command chosen.
@@ -618,6 +634,8 @@ pub struct Home {
     workspace: Option<Uuid>,
     collections: Vec<Collection>,
     sites: Vec<Site>,
+    temporary_site: Option<Site>,
+    quick_pending: Option<(Box<quick::Request>, Box<quick::Form>)>,
     closed: HashSet<Uuid>,
     cursor: usize,
     loading: bool,
@@ -658,6 +676,8 @@ impl Home {
             workspace: None,
             collections: Vec::new(),
             sites: Vec::new(),
+            temporary_site: None,
+            quick_pending: None,
             closed: HashSet::new(),
             cursor: 0,
             loading: true,
@@ -718,7 +738,7 @@ impl Home {
         [&self.right, &self.left]
             .into_iter()
             .find_map(|panel| match panel.source() {
-                Some(Source::Site { id, .. }) => self.sites.iter().find(|site| site.id == *id),
+                Some(Source::Site { id, .. }) => self.connection_site(*id),
                 _ => None,
             })
     }
@@ -787,6 +807,7 @@ impl Home {
                 | Overlay::Vault { input, .. }
                 | Overlay::Password { input, .. },
             ) => input.insert(text),
+            Some(Overlay::Quick(form)) => form.paste(text),
             Some(Overlay::Folders(picker)) => picker.paste(text),
             Some(Overlay::Palette(picker)) => picker.paste(text),
             Some(Overlay::Prompt { answers, focus, .. }) => answers[*focus].insert(text),
@@ -812,11 +833,14 @@ impl Home {
     pub fn reply(&mut self, reply: Reply, look: &mut Look) -> Vec<Ask> {
         match reply {
             Reply::Edit(session, reply) if self.session == session => self.edit_reply(reply, look),
-            Reply::Edit(..) => Vec::new(),
+            Reply::Edit(..) | Reply::QuickClosed(Ok(())) => Vec::new(),
             Reply::Preview(request, outcome) => self.preview_reply(request, outcome, look),
             Reply::SshScanned(request, outcome) => self.ssh_scanned(request, outcome, look),
             Reply::SiteImported(workspace, outcome) => {
                 self.site_imported(workspace, outcome.as_ref().copied(), look)
+            }
+            Reply::QuickConnected(workspace, request, outcome) => {
+                self.quick_connected(workspace, request, outcome, look)
             }
             Reply::Connectors(outcome) => self.site_connectors(outcome, look),
             Reply::Site(workspace, outcome) => {
@@ -930,7 +954,8 @@ impl Home {
                 asks.extend(self.panel_asks(side, more, look));
                 asks
             }
-            Reply::Me(Err(error))
+            Reply::QuickClosed(Err(error))
+            | Reply::Me(Err(error))
             | Reply::Version(Err(error))
             | Reply::Workspaces(Err(error))
             | Reply::Vault(Err(error)) => self.trouble(&error, look),
@@ -973,6 +998,8 @@ impl Home {
         self.workspace = Some(id);
         self.collections.clear();
         self.sites.clear();
+        self.temporary_site = None;
+        self.quick_pending = None;
         self.closed.clear();
         self.cursor = 0;
         for side in [Side::Left, Side::Right] {
@@ -1009,6 +1036,12 @@ impl Home {
                 self.say(look.messages.get("vault.unlocked"), false);
                 if let Some(site) = site {
                     return self.open_site(site, path);
+                }
+                if let (Some(workspace), Some((request, form))) =
+                    (self.workspace, self.quick_pending.take())
+                {
+                    self.overlay = Some(Overlay::Quick(form));
+                    return vec![Ask::Call(Call::QuickConnect(workspace, request))];
                 }
                 return self
                     .resume_import(look)
@@ -1129,7 +1162,7 @@ impl Home {
             }
             Some("credentials_required") => {
                 let site = self.panel(side).source().and_then(Source::site);
-                if let Some(site) = self.sites.iter().find(|known| Some(known.id) == site) {
+                if let Some(site) = site.and_then(|id| self.connection_site(id)) {
                     self.overlay = Some(Overlay::Password {
                         side,
                         site: site.id,
@@ -1150,7 +1183,7 @@ impl Home {
     /// Asks to trust the key a server showed, with the host and port of the site of the panel.
     fn ask_trust(&mut self, side: Side, error: &CallError, changed: bool) {
         let site = self.panel(side).source().and_then(Source::site);
-        let Some(site) = self.sites.iter().find(|known| Some(known.id) == site) else {
+        let Some(site) = site.and_then(|id| self.connection_site(id)) else {
             return;
         };
         let text = |name: &str| {
@@ -1195,9 +1228,7 @@ impl Home {
             .iter()
             .any(|side| self.panel(*side).source().and_then(Source::site) == Some(prompt.site));
         let Some(site) = self
-            .sites
-            .iter()
-            .find(|site| site.id == prompt.site)
+            .connection_site(prompt.site)
             .filter(|_| shown && self.overlay.is_none())
         else {
             return Vec::new();
@@ -1319,6 +1350,7 @@ impl Home {
                     selected: 0,
                 });
             }
+            KeyCode::Char('n') if control => self.quick_form(""),
             KeyCode::Char('T') => self.overlay = Some(Overlay::Transfers),
             KeyCode::Char('q') | KeyCode::F(10) => return vec![Ask::Quit],
             KeyCode::Char('b') if control => {
@@ -1457,7 +1489,7 @@ impl Home {
             match ask {
                 PanelAsk::Activate(entry) => self.activate(side, entry, look),
                 PanelAsk::Op(Op::Disconnect) => {
-                    out.extend(self.files(side, Op::Disconnect));
+                    out.extend(self.disconnect_connection(side));
                     self.panel_mut(side).close();
                 }
                 PanelAsk::Op(op) => out.extend(self.files(side, op)),
@@ -1519,9 +1551,17 @@ impl Home {
         Vec::new()
     }
 
+    /// Finds the settings of a saved or temporary connection.
+    fn connection_site(&self, id: Uuid) -> Option<&Site> {
+        self.sites
+            .iter()
+            .chain(self.temporary_site.iter())
+            .find(|site| site.id == id)
+    }
+
     /// Opens a site in the remote panel, asking for the master password first when its credentials are in a locked vault.
     fn open_site(&mut self, id: Uuid, path: Option<String>) -> Vec<Ask> {
-        let Some(site) = self.sites.iter().find(|site| site.id == id) else {
+        let Some(site) = self.connection_site(id) else {
             return Vec::new();
         };
         let locked = self
@@ -1552,6 +1592,7 @@ impl Home {
     )]
     fn overlay_key(&mut self, key: KeyEvent, overlay: Overlay, look: &mut Look) -> Vec<Ask> {
         match overlay {
+            Overlay::Quick(form) => self.quick_key(key, form, look),
             Overlay::EditConflict(draft, size) => self.edit_conflict_key(key.code, draft, size),
             Overlay::ContextMenu { selected } => self.context_menu_key(key.code, selected, look),
             Overlay::Details { .. } => Vec::new(),
@@ -1638,6 +1679,7 @@ impl Home {
                 }
                 match key.code {
                     KeyCode::Esc => {
+                        self.quick_pending = None;
                         self.cancel_site_action();
                         self.cancel_import(look)
                     }
@@ -1868,6 +1910,10 @@ impl Home {
             "server" => vec![Ask::Leave(None)],
             "web" => vec![self.web()],
             "sites" => self.show_site_view(),
+            "connect" => {
+                self.quick_form(value);
+                Vec::new()
+            }
             "import" => {
                 self.show_site_view();
                 self.site_view_key(super::mouse::key(KeyCode::Char('I')), look)
@@ -2229,6 +2275,7 @@ impl Home {
             Some(Overlay::Details { side, entry }) => {
                 self.render_details(frame, *side, entry, look, &zone);
             }
+            Some(Overlay::Quick(form)) => form.render(frame, look),
             Some(Overlay::EditConflict(..)) => edit::render_conflict(frame, look),
             Some(Overlay::Transfers) => self.render_transfers(frame, look),
             Some(Overlay::Cancel { id, .. }) => self.render_cancel(frame, *id, look),
@@ -2633,7 +2680,7 @@ impl Home {
             Constraint::Fill(1),
         ])
         .areas(inside);
-        let intro = match site.and_then(|id| self.sites.iter().find(|site| site.id == id)) {
+        let intro = match site.and_then(|id| self.connection_site(id)) {
             Some(site) => m.fill("vault.forSite", &[("site", &site.name)]),
             None => m.get("vault.intro"),
         };
@@ -2695,6 +2742,7 @@ const HELP: [(&str, &[HelpRow]); 6] = [
                 Some(plain_key(KeyCode::Tab)),
             ),
             ("Ctrl+B", "help.sites", Some(control_key('b'))),
+            ("Ctrl+N", "commands.connect", Some(control_key('n'))),
             ("Ctrl+E", "help.log", Some(control_key('e'))),
             ("T", "help.transfers", Some(plain_key(KeyCode::Char('T')))),
             (

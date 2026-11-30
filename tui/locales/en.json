@@ -78,6 +78,7 @@
     "keys": "↑↓ Select · Enter Open · Del Remove · Esc Close"
   },
   "commands": {
+    "connect": "Quick connection",
     "import": "import SFTP sites from ~/.ssh/config",
     "sites": "browse and manage sites",
     "title": "Commands",
@@ -464,7 +465,17 @@
     "match": "match {current} of {total}",
     "noMatches": "no matches"
   },
+  "quick": {
+    "password": "Password (optional)",
+    "save": "Save in Quick connections",
+    "keys": "Tab Field · Space Toggle · Enter Connect · Esc Close",
+    "connecting": "Opening connection…",
+    "workspace": "Choose a workspace first.",
+    "address": "Enter an SFTP, FTP or FTPS address."
+  },
   "errors": {
+    "quick_username_required": "Add the username to the address, before @.",
+    "quick_password_required": "Enter a password for a temporary connection.",
     "ssh_import_config": "Could not read the SSH configuration.",
     "ssh_import_key": "Could not read the private key.",
     "editor_failed": "The editor could not open the file or exited with an error.",
