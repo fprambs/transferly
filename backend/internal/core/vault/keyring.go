@@ -11,6 +11,7 @@ import (
 type entry struct {
 	dek     []byte
 	expires time.Time
+	ttl     time.Duration
 }
 
 // KeyRing keeps unlocked DEKs in memory, per session, for a limited idle time.
@@ -29,10 +30,15 @@ func NewKeyRing(clock ports.Clock, ttl time.Duration) *KeyRing {
 
 // Put stores a copy of dek for the session, replacing and wiping any previous key.
 func (r *KeyRing) Put(session string, dek []byte) {
+	r.putFor(session, dek, r.ttl)
+}
+
+// putFor stores a key with an idle lifetime specific to its session.
+func (r *KeyRing) putFor(session string, dek []byte, ttl time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.remove(session)
-	r.entries[session] = entry{dek: append([]byte(nil), dek...), expires: r.clock.Now().Add(r.ttl)}
+	r.entries[session] = entry{dek: append([]byte(nil), dek...), expires: r.clock.Now().Add(ttl), ttl: ttl}
 }
 
 // Get returns a copy of the session's DEK and extends its idle time.
@@ -49,7 +55,7 @@ func (r *KeyRing) Get(session string) ([]byte, bool) {
 		r.remove(session)
 		return nil, false
 	}
-	e.expires = now.Add(r.ttl)
+	e.expires = now.Add(e.ttl)
 	r.entries[session] = e
 	return append([]byte(nil), e.dek...), true
 }
@@ -68,7 +74,7 @@ func (r *KeyRing) Touch(session string) bool {
 		r.remove(session)
 		return false
 	}
-	e.expires = now.Add(r.ttl)
+	e.expires = now.Add(e.ttl)
 	r.entries[session] = e
 	return true
 }

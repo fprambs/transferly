@@ -35,7 +35,7 @@ type mcpRPCError struct {
 }
 
 // serveMCPMessage handles a single stateless MCP request on an authenticated connection.
-func serveMCPMessage(w http.ResponseWriter, r *http.Request) {
+func serveMCPMessage(w http.ResponseWriter, r *http.Request, tools mcpTools) {
 	if requested := r.Header.Get("MCP-Protocol-Version"); requested != "" && !supportsMCPVersion(requested) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -76,7 +76,9 @@ func serveMCPMessage(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		response.Result = struct{}{}
 	case "tools/list":
-		response.Result = map[string]any{"tools": []struct{}{}}
+		response.Result = map[string]any{"tools": tools.catalog()}
+	case "tools/call":
+		response.Result, response.Error = tools.call(r.Context(), request.Params)
 	default:
 		response.Error = &mcpRPCError{Code: -32601, Message: "Method not found"}
 	}
@@ -89,7 +91,7 @@ func validMCPRequestID(id json.RawMessage) bool {
 	return len(id) == 0 || id[0] == '"' || id[0] == '-' || id[0] >= '0' && id[0] <= '9'
 }
 
-// initializeMCP negotiates a supported version and describes the empty tool catalog.
+// initializeMCP negotiates a supported version and describes the tool capability.
 func initializeMCP(raw json.RawMessage) (any, *mcpRPCError) {
 	var params struct {
 		ProtocolVersion string `json:"protocolVersion"`

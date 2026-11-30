@@ -3,6 +3,7 @@ package vault
 import (
 	"context"
 	"errors"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -120,6 +121,11 @@ func (s *Service) Setup(ctx context.Context, userID uuid.UUID, session, password
 
 // Unlock opens the vault with the master password for the session. A wrong password is [ErrWrongSecret].
 func (s *Service) Unlock(ctx context.Context, userID uuid.UUID, session, password string) error {
+	return s.UnlockFor(ctx, userID, session, password, s.ring.ttl)
+}
+
+// UnlockFor opens the vault for a session with a caller-managed lifetime.
+func (s *Service) UnlockFor(ctx context.Context, userID uuid.UUID, session, password string, ttl time.Duration) error {
 	e, err := s.enrollment(ctx, userID)
 	if err != nil {
 		return err
@@ -129,7 +135,7 @@ func (s *Service) Unlock(ctx context.Context, userID uuid.UUID, session, passwor
 		return err
 	}
 	defer Wipe(dek)
-	s.ring.Put(session, dek)
+	s.ring.putFor(session, dek, ttl)
 	return nil
 }
 
