@@ -163,7 +163,7 @@ func verifyMCPRead(t *testing.T, a *api, router http.Handler, cookie *http.Cooki
 		t.Fatalf("unlock form = %d", form.Code)
 	}
 	unlock := func(csrf, password string) *httptest.ResponseRecorder {
-		form := url.Values{"csrf": {csrf}, "password": {password}}.Encode()
+		form := url.Values{"csrf": {csrf}, "password": {password}, "action": {"unlock"}}.Encode()
 		return send(http.MethodPost, unlockPath, "application/x-www-form-urlencoded", form, true)
 	}
 	if denied := unlock("wrong", masterPassword); denied.Code != 403 {
@@ -202,8 +202,27 @@ func verifyMCPRead(t *testing.T, a *api, router http.Handler, cookie *http.Cooki
 	if denied := call("list_directory", args); !strings.Contains(denied.Body.String(), `"isError":true`) || strings.Contains(denied.Body.String(), remoteName) {
 		t.Fatal("unapproved directory exposed data")
 	}
-	if err := a.store.RevokeMCPLink(t.Context(), grant.LinkID, grant.UserID); err != nil {
-		t.Fatal(err)
+	change := func(action, token string) *httptest.ResponseRecorder {
+		form := url.Values{"csrf": {token}, "action": {action}}.Encode()
+		return send(http.MethodPost, unlockPath, "application/x-www-form-urlencoded", form, true)
+	}
+	if denied := change("revoke", "wrong"); denied.Code != 403 {
+		t.Fatalf("revoke without CSRF status = %d", denied.Code)
+	}
+	if denied := change("unknown", csrf); denied.Code != 400 {
+		t.Fatalf("unknown action status = %d", denied.Code)
+	}
+	if locked := change("lock", csrf); locked.Code != 200 || !strings.Contains(locked.Body.String(), "Vault password") {
+		t.Fatalf("lock status = %d", locked.Code)
+	}
+	if denied := call("list_connections", nil); denied.Code != 200 || !strings.Contains(denied.Body.String(), unlockPath) {
+		t.Fatal("locked link should keep its token but require unlock")
+	}
+	if opened := unlock(csrf, masterPassword); opened.Code != 200 {
+		t.Fatalf("reopen status = %d", opened.Code)
+	}
+	if revoked := change("revoke", csrf); revoked.Code != 303 || revoked.Header().Get("Location") != "/" {
+		t.Fatalf("revoke status = %d", revoked.Code)
 	}
 	if denied := call("list_connections", nil); denied.Code != 401 {
 		t.Fatalf("revoked bearer status = %d", denied.Code)
