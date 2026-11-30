@@ -285,6 +285,13 @@ fn explains_what_went_wrong() {
     type_text(&mut app, "not a url");
     assert_eq!(app.handle(key(KeyCode::Enter)), Vec::<Effect>::new());
     assert!(screen_text(&app).contains("That is not the address of a server"));
+    app.handle(Event::Key(KeyEvent::new(
+        KeyCode::Char('u'),
+        KeyModifiers::CONTROL,
+    )));
+    type_text(&mut app, "http://files.example.com");
+    assert_eq!(app.handle(key(KeyCode::Enter)), Vec::<Effect>::new());
+    assert!(screen_text(&app).contains("Plain http would send your session unencrypted"));
 
     app.handle(key(KeyCode::Down));
     app.handle(key(KeyCode::Down));

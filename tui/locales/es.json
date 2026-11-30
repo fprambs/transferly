@@ -10,6 +10,7 @@
     "keys": "Enter continuar · ↓ perfiles · Esc salir",
     "checking": "Comprobando {server}…",
     "invalid": "Eso no es la dirección de un servidor, como files.example.com.",
+    "insecure": "Con http la sesión viajaría sin cifrar. Usa https; http solo funciona en este equipo o en una red privada.",
     "unreachable": "{server} no es un servidor de Transferly, o no se puede alcanzar."
   },
   "approval": {

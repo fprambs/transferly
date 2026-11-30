@@ -822,6 +822,9 @@ impl App {
                                 self.server = Some(server.clone());
                                 return vec![Effect::Probe(server)];
                             }
+                            Err(config::ConfigError::InsecureServer(_)) => {
+                                *error = Some(self.look.messages.get("server.insecure"));
+                            }
                             Err(_) => *error = Some(self.look.messages.get("server.invalid")),
                         }
                     }

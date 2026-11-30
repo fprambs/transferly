@@ -145,15 +145,16 @@ impl TokenStore for TokenFile {
     }
 }
 
-/// Creates a file only the user can read and write, with the given text.
+/// Creates a file only the user can read and write, with the given text. A file left at the path (by a crash, or planted as a link)
+/// is removed first and the new one must not exist, because the mode only applies to a file that is created.
 #[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::remove_file(path);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(path)?;
     file.write_all(text.as_bytes())
@@ -266,6 +267,16 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).expect("file").permissions().mode() & 0o777,
+                0o600
+            );
+            let left = path.with_extension("toml.tmp");
+            std::fs::write(&left, "left by a crash").expect("write");
+            std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o644)).expect("mode");
+            store
+                .set("https://c.example.com", "third")
+                .expect("set over a file left behind");
             assert_eq!(
                 std::fs::metadata(&path).expect("file").permissions().mode() & 0o777,
                 0o600
