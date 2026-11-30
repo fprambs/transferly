@@ -503,7 +503,15 @@ Revisado contra el código el 2026-11-24. Solo el middleware `authenticate` (`tr
 
 ### T6. Revisión de seguridad del bloque (3 a 4 días)
 
-- [ ] Login por el navegador (enlaces de aprobación preparados por un atacante, código pegado compartido, canje doble, caducidad, PKCE, solo redirecciones loopback), almacenamiento del token, bearer en registros, revocación inmediata en HTTP y WebSocket, rutas locales hostiles en descargas (`../`, absolutas), dependencias (`cargo audit`, `cargo deny`), firma de los binarios
+- [x] Login por el navegador (enlaces de aprobación preparados por un atacante, código pegado compartido, canje doble, caducidad, PKCE, solo redirecciones loopback), almacenamiento del token, bearer en registros, revocación inmediata en HTTP y WebSocket, rutas locales hostiles en descargas (`../`, absolutas), dependencias (`cargo audit`, `cargo deny`), firma de los binarios — revisado el 2026-11-30:
+  - Login: PKCE S256 con verificador comparado en tiempo constante, código de un solo uso que el primer canje gasta aunque falle, 5 minutos, solo `http://127.0.0.1` o `[::1]` en `/callback`, y la página de aprobación pide la contraseña y advierte no compartir el código; `make tui-it` prueba el canje doble y el verificador equivocado contra el servidor real
+  - Token: llavero del sistema o archivo `0600`; corregido que un `.tmp` sobrante conservaba sus permisos (ahora se borra y se crea con `create_new`). El servidor no registra cabeceras ni consultas, solo la ruta
+  - Revocación: cerrar la sesión en Seguridad borra la fila, bloquea la bóveda, corta los WebSocket y las terminales; `make tui-it` comprueba que la siguiente llamada de la terminal recibe `unauthenticated`
+  - Corregido: la terminal aceptaba `http://` hacia servidores públicos (código y token sin cifrar); ahora solo en este equipo y redes privadas
+  - Corregido: nombres hostiles de un sitio (`..`, `/`, `\`, `:` en Windows) ya no llegan a las rutas locales de las descargas; `api::list` los descarta
+  - Dependencias: `cargo deny` revisa también los avisos de RustSec (lo mismo que `cargo audit`) y ahora corre en la CI con lint, tests y cobertura de la terminal (job `terminal`)
+  - Firma: atestaciones de GitHub (Sigstore) en cada archivo del release, verificables con `gh attestation verify`; la firma de Windows (Authenticode) y la notarización de macOS necesitan certificados pagados y quedan fuera
+  - FTP y S3 reales en `make tui-it`: subir, listar, bajar, reanudar y borrar
 
 ### T7. Mouse, UI/UX al estilo termscp y termirs, y gestión desde la terminal (pedido del 2026-11-25)
 
