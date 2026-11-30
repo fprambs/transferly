@@ -19,6 +19,16 @@ type OAuthClient struct {
 	ID string
 	// Resource is the canonical HTTPS MCP endpoint.
 	Resource string
+	// LoopbackCallback optionally replaces the hosted callback for a local OAuth client.
+	LoopbackCallback string
+}
+
+// Callback returns the one redirect URI registered for this client.
+func (c OAuthClient) Callback() string {
+	if c.LoopbackCallback != "" {
+		return c.LoopbackCallback
+	}
+	return ClaudeRedirectURI
 }
 
 // AuthorizationRequest holds the security-sensitive settings of a browser approval.
@@ -42,7 +52,7 @@ type AuthorizationRequest struct {
 // Validate checks the request before consent or any browser redirect.
 func (c OAuthClient) Validate(request AuthorizationRequest) error {
 	if c.ID == "" || c.Resource == "" || request.ClientID != c.ID ||
-		request.Resource != c.Resource || request.RedirectURI != ClaudeRedirectURI ||
+		request.Resource != c.Resource || request.RedirectURI != c.Callback() ||
 		request.ResponseType != "code" || request.ChallengeMethod != "S256" ||
 		!auth.ValidS256Challenge(request.Challenge) || request.State == "" || len(request.State) > 1024 {
 		return ErrInvalidAuthorization

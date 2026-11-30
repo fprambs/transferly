@@ -109,7 +109,7 @@ func (o OAuth) Approve(ctx context.Context, link uuid.UUID, request Authorizatio
 // Exchange redeems a code by deriving the challenge from the verifier at the server.
 func (o OAuth) Exchange(ctx context.Context, code string, exchange CodeExchange) (Tokens, error) {
 	challenge, valid := auth.S256Challenge(exchange.Verifier)
-	if !valid || code == "" || !o.Client.matchesResource(exchange.ClientID, exchange.Resource) || exchange.RedirectURI != ClaudeRedirectURI {
+	if !valid || code == "" || !o.Client.matchesResource(exchange.ClientID, exchange.Resource) || exchange.RedirectURI != o.Client.Callback() {
 		return Tokens{}, ErrInvalidAuthorization
 	}
 	tokens, access, refresh := newPair()

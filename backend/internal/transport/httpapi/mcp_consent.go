@@ -73,7 +73,7 @@ func mcpConsentPage(d Deps) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", strings.Replace(contentSecurityPolicy, "form-action 'self'", "form-action 'self' "+mcpaccess.ClaudeRedirectURI, 1))
+		w.Header().Set("Content-Security-Policy", strings.Replace(contentSecurityPolicy, "form-action 'self'", "form-action 'self' "+d.MCPOAuth.Client.Callback(), 1))
 		_ = mcpConsentDocument.Execute(w, struct {
 			Groups  []mcpConsentGroup
 			CSRF    string
@@ -153,7 +153,7 @@ func mcpConsentSubmit(d Deps) http.HandlerFunc {
 			return
 		}
 		result := url.Values{"code": {code}, "state": {request.State}, "iss": {strings.TrimSuffix(d.MCPOAuth.Client.Resource, mcpResourcePath)}}
-		w.Header().Set("Location", mcpaccess.ClaudeRedirectURI+"?"+result.Encode())
+		w.Header().Set("Location", d.MCPOAuth.Client.Callback()+"?"+result.Encode())
 		w.WriteHeader(http.StatusSeeOther)
 	}
 }

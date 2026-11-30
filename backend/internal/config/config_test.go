@@ -385,3 +385,41 @@ func TestMCPOAuthRequiresHTTPS(t *testing.T) {
 		t.Fatalf("MCP HTTPS configuration = %q, %v", cfg.MCPClientID, err)
 	}
 }
+
+// TestMCPLoopbackCallback accepts only an explicitly preregistered loopback callback.
+func TestMCPLoopbackCallback(t *testing.T) {
+	for _, test := range []struct {
+		callback string
+		valid    bool
+	}{
+		{"http://localhost:8765/callback", true},
+		{"http://127.0.0.1:8765/callback", true},
+		{"http://localhost/callback", false},
+		{"http://localhost:65536/callback", false},
+		{"http://localhost:8765/callback?x=1", false},
+		{"http://localhost:8765/callback#", false},
+		{"http://localhost:8765/%63allback", false},
+		{"http://localhost:8765@remote.example.invalid/callback", false},
+		{"http://localhost.example.invalid:8765/callback", false},
+		{"https://localhost:8765/callback", false},
+		{"http://localhost:invalid/callback", false},
+	} {
+		t.Run(test.callback, func(t *testing.T) {
+			cfg, err := config.Load(env(map[string]string{
+				"TRANSFERLY_DATABASE_URL":          "postgres://x",
+				"TRANSFERLY_BASE_URL":              "https://localhost",
+				"TRANSFERLY_MCP_CLIENT_ID":         "claude-local",
+				"TRANSFERLY_MCP_LOOPBACK_CALLBACK": test.callback,
+			}))
+			if (err == nil) != test.valid || test.valid && cfg.MCPLoopbackCallback != test.callback {
+				t.Fatalf("unexpected loopback registration result: %v", err)
+			}
+		})
+	}
+	if _, err := config.Load(env(map[string]string{
+		"TRANSFERLY_DATABASE_URL": "postgres://x", "TRANSFERLY_BASE_URL": "https://localhost",
+		"TRANSFERLY_MCP_LOOPBACK_CALLBACK": "http://localhost:8765/callback",
+	})); err == nil {
+		t.Fatal("loopback callback accepted without a client ID")
+	}
+}
