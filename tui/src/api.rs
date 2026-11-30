@@ -229,6 +229,84 @@ impl Api {
         .await
     }
 
+    /// Creates a top-level collection.
+    ///
+    /// # Errors
+    ///
+    /// The server refuses the collection or cannot be reached.
+    pub async fn create_collection(
+        &self,
+        workspace: &str,
+        name: &str,
+    ) -> Result<Collection, ApiError> {
+        let body = transferly_client::models::CollectionInput::new(name.to_owned());
+        Self::send(
+            self.request(
+                Method::POST,
+                &format!("/api/v1/workspaces/{workspace}/collections"),
+            )
+            .json(&body),
+        )
+        .await
+    }
+
+    /// Creates a saved site and returns the settled settings.
+    ///
+    /// # Errors
+    ///
+    /// The server refuses the site or cannot be reached.
+    pub async fn create_site(
+        &self,
+        workspace: &str,
+        body: &transferly_client::models::SiteInput,
+    ) -> Result<Site, ApiError> {
+        Self::send(
+            self.request(
+                Method::POST,
+                &format!("/api/v1/workspaces/{workspace}/sites"),
+            )
+            .json(body),
+        )
+        .await
+    }
+
+    /// Opens a temporary connection whose credentials live on the server in memory.
+    ///
+    /// # Errors
+    ///
+    /// The server refuses the connection or cannot be reached.
+    pub async fn create_quick_connection(
+        &self,
+        workspace: &str,
+        body: &transferly_client::models::QuickConnectInput,
+    ) -> Result<transferly_client::models::QuickConnection, ApiError> {
+        Self::send(
+            self.request(
+                Method::POST,
+                &format!("/api/v1/workspaces/{workspace}/quick-connections"),
+            )
+            .json(body),
+        )
+        .await
+    }
+
+    /// Closes a temporary connection and forgets its credentials.
+    ///
+    /// # Errors
+    ///
+    /// The server refuses the call or cannot be reached.
+    pub async fn close_quick_connection(
+        &self,
+        workspace: &str,
+        id: uuid::Uuid,
+    ) -> Result<(), ApiError> {
+        Self::empty(self.request(
+            Method::DELETE,
+            &format!("/api/v1/workspaces/{workspace}/quick-connections/{id}"),
+        ))
+        .await
+    }
+
     /// Reads the catalog used to build site forms.
     ///
     /// # Errors

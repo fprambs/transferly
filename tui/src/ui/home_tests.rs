@@ -6338,3 +6338,253 @@ fn ranks_and_highlights_palette_matches() {
     );
     assert!(matches!(home.overlay(), Some(Overlay::Palette(_))));
 }
+
+/// Submits the quick connection form and returns the request sent to the server.
+fn quick_submit(home: &mut Home, look: &mut Look) -> Box<super::home::quick::Request> {
+    let asks = home.key(key(KeyCode::Enter), look);
+    let [Ask::Call(Call::QuickConnect(workspace, request))] = asks.as_slice() else {
+        panic!("quick connection request: {asks:?}");
+    };
+    assert_eq!(*workspace, id(1));
+    request.clone()
+}
+
+/// The keyboard and command open the same form, with masked input and localized validation.
+#[test]
+fn edits_quick_connections() {
+    let mut style = look();
+    let (mut home, _) = Home::new(session(), "ana@example.com", false);
+    nothing(&home.key(ctrl('n'), &mut style), "");
+    nothing(&home.key(key(KeyCode::Enter), &mut style), "");
+    assert!(draw(&home, &style, 90, 25).contains("Choose a workspace first."));
+    nothing(&home.key(key(KeyCode::Esc), &mut style), "");
+
+    let mut home = loaded(&mut style, None);
+    nothing(&home.key(key(KeyCode::Char('?')), &mut style), "");
+    home.paste("Ctrl+N");
+    let help = draw(&home, &style, 90, 25);
+    assert!(help.contains("Ctrl+N"));
+    assert!(help.contains("Quick connection"));
+    nothing(&home.key(key(KeyCode::F(1)), &mut style), "");
+    nothing(&home.key(key(KeyCode::Char('/')), &mut style), "");
+    home.paste("connect");
+    nothing(&home.key(key(KeyCode::Enter), &mut style), "");
+    let rendered = draw(&home, &style, 90, 25);
+    assert!(rendered.contains("[x] Save in Quick connections"));
+    assert!(!rendered.contains("Enter an SFTP, FTP or FTPS address."));
+    nothing(&home.key(key(KeyCode::Enter), &mut style), "");
+    let rendered = draw(&home, &style, 90, 25);
+    assert!(rendered.contains("[x] Save in Quick connections"));
+    assert!(rendered.contains("Enter an SFTP, FTP or FTPS address."));
+
+    home.paste("ana@example.net/dir");
+    nothing(&home.key(key(KeyCode::Tab), &mut style), "");
+    home.paste("remote-secret");
+    nothing(&home.key(key(KeyCode::Char('!')), &mut style), "");
+    let rendered = draw(&home, &style, 90, 25);
+    assert!(rendered.contains("••••"));
+    assert!(!rendered.contains("remote-secret"));
+    nothing(&home.key(key(KeyCode::Tab), &mut style), "");
+    home.paste("ignored");
+    nothing(&home.key(key(KeyCode::Char('z')), &mut style), "");
+    for (toggle, checkbox) in [
+        (KeyCode::Char(' '), "[ ]"),
+        (KeyCode::Left, "[x]"),
+        (KeyCode::Right, "[ ]"),
+    ] {
+        nothing(&home.key(key(toggle), &mut style), "");
+        assert!(
+            draw(&home, &style, 90, 25).contains(&format!("{checkbox} Save in Quick connections"))
+        );
+    }
+    nothing(&home.key(key(KeyCode::BackTab), &mut style), "");
+    let request = quick_submit(&mut home, &mut style);
+    assert!(!request.save);
+    assert_eq!(request.password, "remote-secret!");
+    assert_eq!(request.address.path, "/dir");
+    nothing(&home.key(key(KeyCode::Enter), &mut style), "");
+    home.paste("ignored while opening");
+    assert!(draw(&home, &style, 90, 25).contains("Opening connection…"));
+    nothing(
+        &home.reply(
+            Reply::QuickConnected(
+                id(2),
+                request.clone(),
+                Err(refused("quick_username_required")),
+            ),
+            &mut style,
+        ),
+        "",
+    );
+
+    let mut spanish = Look::new(
+        Language::Spanish,
+        DEFAULT_THEME,
+        ColorMode::Plain,
+        Settings::default(),
+    );
+    nothing(
+        &home.reply(
+            Reply::QuickConnected(id(1), request, Err(refused("quick_username_required"))),
+            &mut spanish,
+        ),
+        "",
+    );
+    let rendered = draw(&home, &spanish, 90, 25);
+    assert!(rendered.contains("Conexión rápida"));
+    assert!(rendered.contains("Añade el usuario a la dirección"));
+}
+
+/// A saved submission resumes after vault unlock and opens the requested folder.
+#[test]
+fn quick_connect_reuses_the_vault_and_opens_the_folder() {
+    use super::home::quick::Connected;
+
+    let mut style = look();
+    let mut home = loaded(&mut style, Some((true, false)));
+    nothing(&home.key(ctrl('n'), &mut style), "");
+    home.paste("ana@example.net/dir");
+    nothing(&home.key(key(KeyCode::Tab), &mut style), "");
+    home.paste("remote-secret");
+    let request = quick_submit(&mut home, &mut style);
+    assert!(request.save);
+    for cancel in [true, false] {
+        nothing(
+            &home.reply(
+                Reply::QuickConnected(id(1), request.clone(), Err(refused("vault_locked"))),
+                &mut style,
+            ),
+            "",
+        );
+        assert!(matches!(home.overlay(), Some(Overlay::Vault { .. })));
+        if cancel {
+            nothing(&home.key(key(KeyCode::Esc), &mut style), "");
+            nothing(&home.key(ctrl('n'), &mut style), "");
+            home.paste("ana@example.net/dir");
+            nothing(&home.key(key(KeyCode::Tab), &mut style), "");
+            home.paste("remote-secret");
+            assert_eq!(quick_submit(&mut home, &mut style), request);
+        }
+    }
+    home.paste("master-secret");
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut style),
+        [Ask::Call(Call::Unlock("master-secret".to_owned()))]
+    );
+    assert_eq!(
+        home.reply(Reply::Unlocked(Ok(())), &mut style),
+        [Ask::Call(Call::QuickConnect(id(1), request.clone()))]
+    );
+    let connected = Connected {
+        site: site(30, "ana@example.net", Some(31), true),
+        collection: Some(collection(31, "Quick connections", None)),
+        temporary: false,
+    };
+    let asks = home.reply(
+        Reply::QuickConnected(id(1), request.clone(), Ok(Box::new(connected))),
+        &mut style,
+    );
+    assert!(matches!(
+        asks.as_slice(),
+        [Ask::Call(Call::Files { site, side: Side::Right, op: Op::List(path), .. })]
+            if *site == id(30) && path == "/dir"
+    ));
+    assert_eq!(home.focus(), Focus::Right);
+    assert_eq!(home.opened().map(|site| site.id), Some(id(30)));
+    assert!(draw(&home, &style, 130, 25).contains("Quick connections"));
+    nothing(
+        &home.reply(
+            Reply::QuickConnected(id(1), request, Err(refused("other"))),
+            &mut style,
+        ),
+        "",
+    );
+}
+
+/// Creating a site in a known collection leaves a single collection in the tree.
+#[test]
+fn quick_connect_keeps_the_existing_collection() {
+    use super::home::quick::Connected;
+
+    let mut style = look();
+    let mut home = loaded(&mut style, None);
+    nothing(&home.key(ctrl('n'), &mut style), "");
+    home.paste("ana@example.net");
+    let request = quick_submit(&mut home, &mut style);
+    let connected = Connected {
+        site: site(30, "quick-site", Some(10), false),
+        collection: Some(collection(10, "Clients", None)),
+        temporary: false,
+    };
+    let asks = home.reply(
+        Reply::QuickConnected(id(1), request, Ok(Box::new(connected))),
+        &mut style,
+    );
+    assert!(matches!(
+        asks.as_slice(),
+        [Ask::Call(Call::Files { site, side: Side::Right, op: Op::List(path), .. })]
+            if *site == id(30) && path == "/"
+    ));
+    assert_eq!(draw(&home, &style, 130, 25).matches("Clients").count(), 1);
+}
+
+/// Temporary connections keep their settings for host-key dialogs and close on disconnect.
+#[test]
+fn quick_connect_uses_temporary_site_settings() {
+    use super::home::quick::Connected;
+
+    let mut style = look();
+    let mut home = loaded(&mut style, None);
+    nothing(&home.key(key(KeyCode::Char('/')), &mut style), "");
+    home.paste("connect ana@example.net");
+    nothing(&home.key(key(KeyCode::Enter), &mut style), "");
+    let request = quick_submit(&mut home, &mut style);
+    let connected = Connected {
+        site: site(30, "temporary", None, false),
+        collection: None,
+        temporary: true,
+    };
+    let asks = home.reply(
+        Reply::QuickConnected(id(1), request.clone(), Ok(Box::new(connected))),
+        &mut style,
+    );
+    assert!(matches!(
+        asks.as_slice(),
+        [Ask::Call(Call::Files { op: Op::List(path), .. })] if path == "/"
+    ));
+    nothing(
+        &home.reply(
+            Reply::Listed {
+                side: Side::Right,
+                path: "/".to_owned(),
+                outcome: Err(refused("host_key_unknown")),
+            },
+            &mut style,
+        ),
+        "",
+    );
+    assert!(matches!(home.overlay(), Some(Overlay::HostKey { .. })));
+    nothing(&home.key(key(KeyCode::Esc), &mut style), "");
+    assert_eq!(
+        home.key(ctrl('d'), &mut style),
+        [Ask::Call(Call::CloseQuick(id(1), id(30)))]
+    );
+    assert!(home.opened().is_none());
+    nothing(&home.reply(Reply::QuickClosed(Ok(())), &mut style), "");
+    nothing(
+        &home.reply(Reply::QuickClosed(Err(refused("other"))), &mut style),
+        "",
+    );
+
+    nothing(&home.key(ctrl('n'), &mut style), "");
+    home.paste("ana@example.net");
+    let request = quick_submit(&mut home, &mut style);
+    assert!(matches!(
+        home.reply(
+            Reply::QuickConnected(id(1), request, Err(refused("unauthenticated"))),
+            &mut style,
+        )
+        .as_slice(),
+        [Ask::Leave(Some(_))]
+    ));
+}

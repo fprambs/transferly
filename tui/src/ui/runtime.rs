@@ -26,6 +26,7 @@ use crate::login::{self, Listener, Pkce};
 use crate::secrets::TokenStore;
 use transferly_client::models::CopyInput;
 
+mod quick;
 mod ssh_import;
 
 /// Serializes config updates, including asynchronous sign-in and sign-out.
@@ -482,6 +483,15 @@ async fn perform(session: &Session, call: Call, ssh_home: Option<&Path>) -> Repl
         Call::ImportSite(workspace, candidate) => Reply::SiteImported(
             workspace,
             ssh_import::create(&api, workspace, *candidate).await,
+        ),
+        Call::QuickConnect(workspace, request) => {
+            let outcome = quick::connect(&api, &workspace.to_string(), &request).await;
+            Reply::QuickConnected(workspace, request, outcome)
+        }
+        Call::CloseQuick(workspace, id) => Reply::QuickClosed(
+            api.close_quick_connection(&workspace.to_string(), id)
+                .await
+                .map_err(failure),
         ),
         Call::Connectors => Reply::Connectors(api.connectors().await.map_err(failure)),
         Call::Site(workspace, action) => Reply::Site(
