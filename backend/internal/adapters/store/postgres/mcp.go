@@ -60,3 +60,29 @@ func (s *Store) RevokeMCPLink(ctx context.Context, id, user uuid.UUID) error {
 	}
 	return nil
 }
+
+// ExchangeMCPAuthorizationCode consumes a verified code and installs the token digests in one transaction.
+// The caller must derive the exchange challenge from a validated PKCE verifier.
+func (s *Store) ExchangeMCPAuthorizationCode(ctx context.Context, exchange db.ConsumeMCPAuthorizationCodeParams, accessHash, refreshHash [32]byte) (uuid.UUID, error) {
+	tx, err := s.begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	queries := s.queries.WithTx(tx)
+	link, err := queries.ConsumeMCPAuthorizationCode(ctx, exchange)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	written, err := queries.InsertMCPTokenPair(ctx, db.InsertMCPTokenPairParams{
+		LinkID: link, Resource: exchange.Resource, IssuedAt: exchange.ExchangedAt,
+		AccessHash: accessHash[:], RefreshHash: refreshHash[:],
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if written == 0 {
+		return uuid.Nil, mcpaccess.ErrUnavailable
+	}
+	return link, tx.Commit(ctx)
+}
