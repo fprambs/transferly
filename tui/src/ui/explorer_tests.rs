@@ -74,7 +74,7 @@ fn draw(panel: &Panel, width: u16, height: u16) -> String {
     );
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("backend");
     terminal
-        .draw(|frame| panel.render(frame, frame.area(), &look, true, &TimeZone::UTC))
+        .draw(|frame| panel.render(frame, frame.area(), &look, true, &TimeZone::UTC, false))
         .expect("draw");
     let buffer = terminal.backend().buffer();
     (0..height)
@@ -111,7 +111,7 @@ fn scrolls_a_folder_with_fifty_thousand_files() {
         for _ in 0..60 {
             assert_eq!(panel.key(key(direction)), Vec::new());
             terminal
-                .draw(|frame| panel.render(frame, frame.area(), &look, true, &TimeZone::UTC))
+                .draw(|frame| panel.render(frame, frame.area(), &look, true, &TimeZone::UTC, false))
                 .expect("draw");
         }
         if direction == KeyCode::Down {
@@ -154,7 +154,7 @@ fn draws_listing_with_no_color() {
     );
     let mut terminal = Terminal::new(TestBackend::new(80, 15)).expect("backend");
     terminal
-        .draw(|frame| panel.render(frame, frame.area(), &look, true, &TimeZone::UTC))
+        .draw(|frame| panel.render(frame, frame.area(), &look, true, &TimeZone::UTC, false))
         .expect("draw");
     let buffer = terminal.backend().buffer();
     assert!(buffer[(3, 2)].modifier.contains(Modifier::DIM));

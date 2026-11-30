@@ -52,7 +52,7 @@ impl Home {
         if kind == MouseKind::Left && keys.contains(position) {
             let action = self.shortcut_bar(keys, look).key_at(position.x - keys.x);
             return (
-                action.map_or_else(Vec::new, |code| self.key(key(code), look)),
+                action.map_or_else(Vec::new, |key| self.key(key, look)),
                 false,
             );
         }
@@ -68,14 +68,16 @@ impl Home {
             return (asks, false);
         }
         for (panel, side) in [(left, Side::Left), (right, Side::Right)] {
-            let (bar, target) = self.panel(side).settings_bar(panel, look);
+            let (bar, target) =
+                self.panel(side)
+                    .settings_bar(panel, look, self.browsing_sync.enabled);
             if kind == MouseKind::Left
                 && target.contains(position)
-                && let Some(code) = bar.key_at(position.x - target.x)
+                && let Some(action) = bar.key_at(position.x - target.x)
             {
                 self.focus = Self::focus_of(side);
                 self.last = side;
-                return (self.key(key(code), look), false);
+                return (self.key(action, look), false);
             }
         }
         for (target, focus) in [

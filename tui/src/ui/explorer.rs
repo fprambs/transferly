@@ -160,12 +160,22 @@ impl PartialEq for ListingTicket {
 
 impl Eq for ListingTicket {}
 
+/// A relative folder change that can be repeated in the other panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Navigation {
+    /// Go to the parent folder.
+    Up,
+    /// Open a child folder by name.
+    Enter(String),
+}
+
 /// A folder being listed and the time its loading box has been visible.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pending {
     path: String,
     ticks: usize,
     ticket: ListingTicket,
+    navigation: Option<Navigation>,
 }
 
 /// A panel of the explorer.
@@ -306,14 +316,42 @@ impl Panel {
 
     /// Lists a folder, keeping the current one in view until it arrives.
     fn go(&mut self, path: String) -> Vec<PanelAsk> {
+        self.list(path, None)
+    }
+
+    /// Starts a listing and records whether it was a relative folder change.
+    fn list(&mut self, path: String, navigation: Option<Navigation>) -> Vec<PanelAsk> {
         self.pending = Some(Pending {
             path: path.clone(),
             ticks: 0,
             ticket: ListingTicket(Arc::new(())),
+            navigation,
         });
         self.loading = true;
         self.error = None;
         vec![PanelAsk::Op(Op::List(path))]
+    }
+
+    /// Whether a reply belongs to this exact pending listing.
+    pub(super) fn accepts_listing(&self, path: &str, ticket: &ListingTicket) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.path == path && pending.ticket == *ticket)
+    }
+
+    /// The relative change requested by the pending listing.
+    pub(super) fn navigation(&self) -> Option<&Navigation> {
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.navigation.as_ref())
+    }
+
+    /// Repeats a relative folder change from this panel's current path.
+    pub(super) fn mirror(&mut self, navigation: &Navigation) -> Vec<PanelAsk> {
+        match navigation {
+            Navigation::Up => self.up(),
+            Navigation::Enter(name) => self.go(self.join(name)),
+        }
     }
 
     /// The home folder arrived, or why not.
@@ -478,7 +516,7 @@ impl Panel {
                 .next()
                 .map(str::to_owned)
         };
-        self.go(parent)
+        self.list(parent, Some(Navigation::Up))
     }
 
     /// Handles a pressed key.
@@ -684,7 +722,10 @@ impl Panel {
             Some(Row::Entry(index)) => {
                 let entry = &self.entries[*index];
                 if matches!(entry.kind, Kind::Folder | Kind::Link) {
-                    return self.go(self.join(&entry.name));
+                    return self.list(
+                        self.join(&entry.name),
+                        Some(Navigation::Enter(entry.name.clone())),
+                    );
                 }
                 vec![PanelAsk::Activate(entry.clone())]
             }
@@ -717,13 +758,14 @@ impl Panel {
         look: &Look,
         focused: bool,
         zone: &TimeZone,
+        synchronized: bool,
     ) {
         let (m, palette) = (&look.messages, &look.palette);
         let title = self.title(look);
         let block = panel(&title, focused, palette);
         let inside = block.inner(area);
         frame.render_widget(block, area);
-        let (settings, controls) = self.settings_bar(area, look);
+        let (settings, controls) = self.settings_bar(area, look, synchronized);
         if !self.path.is_empty() {
             let path = Rect::new(
                 area.x.saturating_add(1),
@@ -801,7 +843,7 @@ impl Panel {
     }
 
     /// The controls and their right-aligned area on the bottom border.
-    pub(super) fn settings_bar(&self, area: Rect, look: &Look) -> (Bar, Rect) {
+    pub(super) fn settings_bar(&self, area: Rect, look: &Look, synchronized: bool) -> (Bar, Rect) {
         let messages = &look.messages;
         let sort = messages.get(match self.sort {
             Sort::Name => "explorer.name",
@@ -812,19 +854,19 @@ impl Panel {
         let filter = self.filter.value();
         let mut bar = Bar::default();
         bar.push(
-            KeyCode::Char('s'),
+            KeyCode::Char('s').into(),
             vec![
                 Span::raw(format!(" {} ", messages.get("explorer.sort"))).fg(look.palette.muted),
                 Bar::chip(sort, true, look),
             ],
         );
         bar.push(
-            KeyCode::Char('S'),
+            KeyCode::Char('S').into(),
             vec![Bar::chip(arrow.to_owned(), true, look)],
         );
         bar.separate(" · ", look);
         bar.setting(
-            '.',
+            KeyCode::Char('.').into(),
             &messages.get("explorer.hidden"),
             &messages.get(if self.hidden {
                 "settings.yes"
@@ -836,19 +878,43 @@ impl Panel {
         );
         bar.separate(" · ", look);
         bar.setting(
-            'f',
+            KeyCode::Char('f').into(),
             &messages.get("explorer.filterLabel"),
             if filter.is_empty() { "—" } else { filter },
             !filter.is_empty() || self.filtering,
             look,
         );
-        bar.separate(" ", look);
+        let label = messages.get("explorer.sync");
+        let on = messages.get("explorer.syncOn");
+        let off = messages.get("explorer.syncOff");
+        let value_width = Span::raw(on.as_str())
+            .width()
+            .max(Span::raw(off.as_str()).width());
+        let sync_width = Span::raw(label.as_str()).width() + 1 + value_width;
+        let mut sync = Bar::default();
+        sync.setting(
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
+            &label,
+            if synchronized { &on } else { &off },
+            synchronized,
+            look,
+        );
         let path_width = Line::from(visible_name(&self.path)).width() + 2;
         let reserved = u16::try_from(path_width.min(usize::from(area.width / 4)))
             .expect("the path fits in the terminal");
+        let available = area.width.saturating_sub(3 + reserved);
+        if bar.width() + sync_width + 4 <= usize::from(available) {
+            bar.separate(" · ", look);
+            bar.append(sync);
+        } else {
+            sync.separate(" ·", look);
+            sync.append(bar);
+            bar = sync;
+        }
+        bar.separate(" ", look);
         let width = u16::try_from(bar.width())
             .unwrap_or(u16::MAX)
-            .min(area.width.saturating_sub(3 + reserved));
+            .min(available);
         let controls = Rect::new(
             area.right().saturating_sub(width + 1),
             area.bottom().saturating_sub(1),

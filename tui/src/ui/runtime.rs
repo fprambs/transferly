@@ -749,6 +749,19 @@ fn read_folder(path: &str) -> std::io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
+/// Gives a missing local folder the same code as a missing remote folder.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "it is passed to map_err, which gives the error by value"
+)]
+fn local_listing_error(error: std::io::Error) -> CallError {
+    let mut failure = disk(&error);
+    if error.kind() == std::io::ErrorKind::NotFound {
+        failure.code = Some("not_found".to_owned());
+    }
+    failure
+}
+
 /// Works with the files of the local disk for a panel; the home folder is the one of the user.
 fn local(side: Side, op: Op) -> Reply {
     match op {
@@ -764,7 +777,7 @@ fn local(side: Side, op: Op) -> Reply {
         },
         Op::List(path) => Reply::Listed {
             side,
-            outcome: read_folder(&path).map_err(|error| disk(&error)),
+            outcome: read_folder(&path).map_err(local_listing_error),
             path,
         },
         Op::Mkdir(path) => Reply::Changed {
@@ -1664,6 +1677,13 @@ mod tests {
         assert!(listed.iter().all(|entry| entry.modified.is_some()));
         assert!(matches!(
             local(side, Op::List(at("missing"))),
+            Reply::Listed {
+                outcome: Err(CallError { code: Some(code), .. }),
+                ..
+            } if code == "not_found"
+        ));
+        assert!(matches!(
+            local(side, Op::List(at("f"))),
             Reply::Listed {
                 outcome: Err(CallError { code: None, .. }),
                 ..

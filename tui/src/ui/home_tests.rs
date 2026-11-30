@@ -671,7 +671,7 @@ fn clicks_explorer_chips() {
     let border = initial.lines().nth(27).unwrap();
     assert_eq!(
         border
-            .matches("Sort Name ↑ · Hidden no · Filter — ╯")
+            .matches("Sort Name ↑ · Hidden no · Filter — · Sync off ╯")
             .count(),
         2
     );
@@ -5191,4 +5191,250 @@ fn list_preview_file(home: &mut Home, look: &mut Look, side: Side, name: &str) {
         },
         look,
     );
+}
+
+/// Applies a folder listing, with at most one child folder.
+fn sync_listing(home: &mut Home, look: &mut Look, side: Side, path: &str, folder: Option<&str>) {
+    use super::explorer::{Entry, Kind};
+
+    let entries = folder
+        .map(|name| Entry {
+            name: name.to_owned(),
+            kind: Kind::Folder,
+            size: 0,
+            modified: None,
+        })
+        .into_iter()
+        .collect();
+    nothing(
+        &home.reply(
+            Reply::Listed {
+                side,
+                path: path.to_owned(),
+                outcome: Ok(entries),
+            },
+            look,
+        ),
+        "",
+    );
+}
+
+/// Delivers the missing-folder reply for a listing.
+fn sync_missing(home: &mut Home, look: &mut Look, side: Side, path: &str) {
+    nothing(
+        &home.reply(
+            Reply::Listed {
+                side,
+                path: path.to_owned(),
+                outcome: Err(refused("not_found")),
+            },
+            look,
+        ),
+        "",
+    );
+}
+
+/// Starts the initial listing on an explorer panel.
+fn sync_home_path(home: &mut Home, look: &mut Look, side: Side, path: &str) {
+    assert_eq!(
+        home.reply(
+            Reply::Homed {
+                side,
+                outcome: Ok(path.to_owned()),
+            },
+            look,
+        ),
+        vec![sync_list_ask(side, path)]
+    );
+}
+
+/// The normal list request for the local panel or the open test site.
+fn sync_list_ask(side: Side, path: &str) -> Ask {
+    let op = Op::List(path.to_owned());
+    match side {
+        Side::Left => Ask::Local { side, op },
+        Side::Right => Ask::Call(Call::Files {
+            workspace: id(1),
+            site: id(22),
+            side,
+            op,
+        }),
+    }
+}
+
+/// Opens the test site and loads its first listing.
+fn sync_open_site(home: &mut Home, look: &mut Look, path: &str, folder: &str) {
+    home.key(key(KeyCode::Char('G')), look);
+    home.key(key(KeyCode::Enter), look);
+    sync_home_path(home, look, Side::Right, path);
+    sync_listing(home, look, Side::Right, path, Some(folder));
+}
+
+/// Sync follows the keyboard and both chips, and an empty peer leaves navigation local.
+#[test]
+fn toggles_synchronized_browsing() {
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    sync_home_path(&mut home, &mut look, Side::Left, "/local");
+    sync_listing(&mut home, &mut look, Side::Left, "/local", Some("shared"));
+    nothing(&home.key(ctrl('y'), &mut look), "");
+    assert_eq!(draw(&home, &look, 150, 30).matches("Sync off").count(), 2);
+    home.key(key(KeyCode::Tab), &mut look);
+    nothing(&home.key(ctrl('y'), &mut look), "");
+
+    let text = draw(&home, &look, 150, 30);
+    assert_eq!(text.matches("Sync on").count(), 2);
+    assert!(text.contains("Synchronized browsing on"));
+    assert_eq!(draw(&home, &look, 100, 30).matches("Sync on").count(), 2);
+    let mut terminal = Terminal::new(TestBackend::new(80, 20)).expect("backend");
+    terminal
+        .draw(|frame| home.render(frame, &look, "*"))
+        .expect("draw");
+    let point = pointer(&draw(&home, &look, 80, 20), "Sync on");
+    assert_eq!(
+        terminal.backend().buffer()[(point.x + 5, point.y)].bg,
+        look.palette.accent
+    );
+
+    home.key(key(KeyCode::End), &mut look);
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![sync_list_ask(Side::Left, "/local/shared")]
+    );
+    sync_listing(&mut home, &mut look, Side::Left, "/local/shared", None);
+    nothing(&click(&mut home, &mut look, (80, 20), "Sync on"), "");
+    assert!(draw(&home, &look, 80, 20).contains("Synchronized browsing off"));
+    home.key(key(KeyCode::Tab), &mut look);
+    nothing(&click(&mut home, &mut look, (80, 20), "Sync off"), "");
+    assert_eq!(home.focus(), Focus::Right);
+    assert_eq!(draw(&home, &look, 150, 30).matches("Sync on").count(), 2);
+    home.key(key(KeyCode::F(1)), &mut look);
+    home.paste("Ctrl+Y");
+    assert!(draw(&home, &look, 120, 30).contains("synchronized browsing"));
+}
+
+/// Enter and Backspace mirror relative paths, and only the matching mirrored failure disables sync.
+#[test]
+fn mirrors_keyboard_folder_changes() {
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    sync_home_path(&mut home, &mut look, Side::Left, "/local/base");
+    sync_listing(
+        &mut home,
+        &mut look,
+        Side::Left,
+        "/local/base",
+        Some("shared"),
+    );
+    sync_open_site(&mut home, &mut look, "/remote", "shared");
+    home.key(key(KeyCode::BackTab), &mut look);
+    home.key(ctrl('y'), &mut look);
+    home.key(key(KeyCode::End), &mut look);
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![
+            sync_list_ask(Side::Left, "/local/base/shared"),
+            sync_list_ask(Side::Right, "/remote/shared"),
+        ]
+    );
+    let mut missing = home.clone();
+    sync_missing(&mut missing, &mut look, Side::Left, "/local/base/shared");
+    sync_missing(&mut missing, &mut look, Side::Right, "/remote/old");
+    assert_eq!(draw(&missing, &look, 150, 30).matches("Sync on").count(), 2);
+    sync_missing(&mut missing, &mut look, Side::Right, "/remote/shared");
+    assert_eq!(missing.panel(Side::Right).path(), "/remote");
+    let text = draw(&missing, &look, 150, 30);
+    assert_eq!(text.matches("Sync off").count(), 2);
+    assert!(text.contains("shared does not exist on the other side; synchronized browsing is off"));
+
+    sync_listing(&mut home, &mut look, Side::Left, "/local/base/shared", None);
+    sync_listing(&mut home, &mut look, Side::Right, "/remote/shared", None);
+    assert_eq!(
+        home.key(key(KeyCode::Backspace), &mut look),
+        vec![
+            sync_list_ask(Side::Left, "/local/base"),
+            sync_list_ask(Side::Right, "/remote"),
+        ]
+    );
+    let mut missing_parent = home.clone();
+    sync_missing(&mut missing_parent, &mut look, Side::Right, "/remote");
+    assert_eq!(missing_parent.panel(Side::Right).path(), "/remote/shared");
+    assert!(draw(&missing_parent, &look, 150, 30).contains(".. does not exist"));
+
+    let mut replaced = home.clone();
+    replaced.key(key(KeyCode::Tab), &mut look);
+    replaced.key(key(KeyCode::Esc), &mut look);
+    replaced.key(ctrl('g'), &mut look);
+    replaced.key(ctrl('u'), &mut look);
+    replaced.paste("/remote");
+    assert_eq!(
+        replaced.key(key(KeyCode::Enter), &mut look),
+        vec![sync_list_ask(Side::Right, "/remote")]
+    );
+    sync_missing(&mut replaced, &mut look, Side::Right, "/remote");
+    assert_eq!(
+        draw(&replaced, &look, 150, 30).matches("Sync on").count(),
+        2
+    );
+
+    sync_listing(&mut home, &mut look, Side::Left, "/local/base", None);
+    sync_listing(&mut home, &mut look, Side::Right, "/remote", None);
+    home.key(key(KeyCode::Tab), &mut look);
+    home.key(ctrl('g'), &mut look);
+    home.key(ctrl('u'), &mut look);
+    home.paste("/");
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![sync_list_ask(Side::Right, "/")]
+    );
+    sync_listing(&mut home, &mut look, Side::Right, "/", None);
+    home.key(key(KeyCode::BackTab), &mut look);
+    home.key(key(KeyCode::Home), &mut look);
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![sync_list_ask(Side::Left, "/local")]
+    );
+    assert_eq!(home.panel(Side::Right).path(), "/");
+    assert_eq!(draw(&home, &look, 150, 30).matches("Sync on").count(), 2);
+}
+
+/// A double click on a remote folder mirrors the listing to the local panel.
+#[test]
+fn mirrors_double_click_to_the_local_disk() {
+    use super::mouse::MouseKind;
+    use ratatui::layout::Rect;
+
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    sync_home_path(&mut home, &mut look, Side::Left, "/local");
+    sync_listing(&mut home, &mut look, Side::Left, "/local", None);
+    sync_open_site(&mut home, &mut look, "/remote", "remote-only");
+    home.key(ctrl('y'), &mut look);
+    let point = pointer(&draw(&home, &look, 150, 30), "remote-only");
+    assert_eq!(
+        home.mouse(
+            Rect::new(0, 0, 150, 30),
+            point,
+            MouseKind::Left,
+            true,
+            &mut look,
+        )
+        .0,
+        vec![
+            sync_list_ask(Side::Right, "/remote/remote-only"),
+            sync_list_ask(Side::Left, "/local/remote-only"),
+        ]
+    );
+    sync_listing(
+        &mut home,
+        &mut look,
+        Side::Right,
+        "/remote/remote-only",
+        None,
+    );
+    sync_missing(&mut home, &mut look, Side::Left, "/local/remote-only");
+    assert_eq!(home.panel(Side::Left).path(), "/local");
+    let text = draw(&home, &look, 150, 30);
+    assert_eq!(text.matches("Sync off").count(), 2);
+    assert!(text.contains("remote-only does not exist on the other side"));
 }
