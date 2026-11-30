@@ -24,7 +24,7 @@ services:
       POSTGRES_PASSWORD: transferly
       POSTGRES_DB: transferly
     tmpfs:
-      - /var/lib/postgresql/data
+      - /var/lib/postgresql/data:uid=999,gid=999,mode=0700
     volumes:
       - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
