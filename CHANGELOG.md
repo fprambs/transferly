@@ -4,6 +4,12 @@ Every release of Transferly, newest first. Versions follow [Semantic Versioning]
 a minor version may change behavior or the API. Each release is an annotated tag `vX.Y.Z` on `main`, made with `scripts/release.sh`
 (see [docs/guides/releases.md](docs/guides/releases.md)).
 
+## [1.1.0-rc.2] - 2026-11-30
+
+### Fixed
+
+- release: build the terminal client for macOS with Rust 1.100, which the runners do not have, through rust-toolchain.toml
+
 ## [1.1.0-rc.1] - 2026-11-30
 
 ### Added

@@ -1,0 +1,4 @@
+# The Rust of the terminal client (tui/), the same as the development image: release runners install it instead of using theirs.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
