@@ -29,6 +29,8 @@ mod mouse;
 mod preview;
 mod sites;
 
+pub mod ssh_config;
+
 use crate::api::{HostKey, TrustMode};
 use crate::config::{Colors, EnterOnFile};
 use crate::i18n::Language;
@@ -38,7 +40,7 @@ pub(super) use preview::PREVIEW_LIMIT;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The commands of the command line, in the order they are listed.
-pub const COMMANDS: [&str; 11] = [
+pub const COMMANDS: [&str; 12] = [
     "config",
     "theme",
     "language",
@@ -46,6 +48,7 @@ pub const COMMANDS: [&str; 11] = [
     "server",
     "web",
     "sites",
+    "import",
     "transfers",
     "keys",
     "logout",
@@ -116,6 +119,10 @@ pub enum Call {
     },
     /// The connector schemas for site forms.
     Connectors,
+    /// Read SSH aliases from disk.
+    ScanSsh(u64),
+    /// Read any selected identity and create one imported site.
+    ImportSite(Uuid, Box<ssh_config::Candidate>),
     /// Change or test a site in the given workspace.
     Site(Uuid, crate::api::SiteAction),
     /// Trust a host key from a draft connection test.
@@ -275,6 +282,10 @@ pub enum Reply {
     Preview(u64, Result<(Vec<u8>, bool), CallError>),
     /// The connector schemas for site forms.
     Connectors(Result<Vec<transferly_client::models::Connector>, CallError>),
+    /// The result of scanning the SSH configuration.
+    SshScanned(u64, Result<Vec<ssh_config::Candidate>, CallError>),
+    /// The result of importing one alias into the workspace.
+    SiteImported(Uuid, Result<(), CallError>),
     /// The outcome of a site change or test in its workspace.
     Site(Uuid, Result<(), CallError>),
     /// The outcome of trusting a host from a draft test.
@@ -613,6 +624,7 @@ pub struct Home {
     site_view: Option<sites::View>,
     preview: Option<Box<preview::View>>,
     preview_request: u64,
+    ssh_request: u64,
     editor: edit::State,
 }
 
@@ -650,6 +662,7 @@ impl Home {
             site_view: None,
             preview: None,
             preview_request: 0,
+            ssh_request: 0,
             editor: edit::State::Idle,
         };
         let mut asks: Vec<Ask> = [Call::Me, Call::Version, Call::Workspaces, Call::Vault]
@@ -783,6 +796,10 @@ impl Home {
             Reply::Edit(session, reply) if self.session == session => self.edit_reply(reply, look),
             Reply::Edit(..) => Vec::new(),
             Reply::Preview(request, outcome) => self.preview_reply(request, outcome, look),
+            Reply::SshScanned(request, outcome) => self.ssh_scanned(request, outcome, look),
+            Reply::SiteImported(workspace, outcome) => {
+                self.site_imported(workspace, outcome.as_ref().copied(), look)
+            }
             Reply::Connectors(outcome) => self.site_connectors(outcome, look),
             Reply::Site(workspace, outcome) => {
                 self.site_reply(workspace, outcome.as_ref().copied(), look)
@@ -964,7 +981,9 @@ impl Home {
                 if let Some(site) = site {
                     return self.open_site(site);
                 }
-                return self.resume_site_action();
+                return self
+                    .resume_import(look)
+                    .unwrap_or_else(|| self.resume_site_action());
             }
             Err(failure) => {
                 *error = Some(match failure.code.as_deref() {
@@ -1565,7 +1584,7 @@ impl Home {
                 match key.code {
                     KeyCode::Esc => {
                         self.cancel_site_action();
-                        Vec::new()
+                        self.cancel_import(look)
                     }
                     KeyCode::Enter if !input.value().is_empty() => {
                         let password = input.value().to_owned();
@@ -1792,6 +1811,10 @@ impl Home {
             "server" => vec![Ask::Leave(None)],
             "web" => vec![self.web()],
             "sites" => self.show_site_view(),
+            "import" => {
+                self.show_site_view();
+                self.site_view_key(super::mouse::key(KeyCode::Char('I')), look)
+            }
             "transfers" => {
                 self.overlay = Some(Overlay::Transfers);
                 Vec::new()

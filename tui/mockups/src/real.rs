@@ -12,6 +12,7 @@ use transferly_tui::login::Answer;
 use transferly_tui::config::Settings;
 use transferly_tui::ui::app::{App, Effect, Event, Kept, Setup};
 use transferly_tui::ui::explorer::{Entry, Kind};
+use transferly_tui::ui::home::ssh_config::{Candidate, Endpoint};
 use transferly_tui::ui::home::{Call, Reply, Side};
 use transferly_tui::ui::theme::ColorMode;
 
@@ -279,6 +280,7 @@ pub fn shots() -> Vec<Shot> {
         132,
         34,
     ));
+    shots.push(ssh_import(&mut site_manager));
     site_manager.handle(key(KeyCode::Char('N')));
     let catalog = serde_json::from_str(include_str!("../../../frontend/src/test/connectors.json"))
         .expect("connector catalog");
@@ -337,4 +339,55 @@ pub fn shots() -> Vec<Shot> {
 /// A model of the API from its JSON.
 fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
     serde_json::from_value(value).expect("a model")
+}
+
+/// The SSH import picker after the runtime finds local aliases.
+fn ssh_import(app: &mut App) -> Shot {
+    let effects = app.handle(key(KeyCode::Char('I')));
+    let [Effect::Call(_, Call::ScanSsh(request))] = effects.as_slice() else {
+        panic!("the site table asks to scan SSH aliases: {effects:?}");
+    };
+    let endpoint = |host: &str, port: u16, user: &str| Endpoint {
+        host: host.to_owned(),
+        port,
+        user: user.to_owned(),
+    };
+    let web = endpoint("web1.acme.com", 22, "deploy");
+    let candidates = vec![
+        Candidate {
+            alias: "web1".to_owned(),
+            endpoint: web.clone(),
+            identity: Some("/home/ana/.ssh/id_ed25519".into()),
+            jump: None,
+        },
+        Candidate {
+            alias: "db1".to_owned(),
+            endpoint: endpoint("db1.acme.com", 22, "deploy"),
+            identity: None,
+            jump: Some(web),
+        },
+        Candidate {
+            alias: "nas".to_owned(),
+            endpoint: endpoint("nas.home.lan", 2222, "ana"),
+            identity: None,
+            jump: None,
+        },
+        Candidate {
+            alias: "stg".to_owned(),
+            endpoint: endpoint("staging.acme.com", 22, ""),
+            identity: None,
+            jump: None,
+        },
+    ];
+    app.handle(Event::Replied(Reply::SshScanned(*request, Ok(candidates))));
+    app.handle(key(KeyCode::Down));
+    let screenshot = shot_at(
+        "app-ssh-import",
+        "The SSH import picker with selected aliases, a jump host and an existing site.",
+        app,
+        132,
+        34,
+    );
+    app.handle(key(KeyCode::Esc));
+    screenshot
 }

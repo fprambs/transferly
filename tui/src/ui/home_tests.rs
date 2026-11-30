@@ -193,7 +193,10 @@ fn clicks_list_popups() {
     let mut look = look();
     let mut home = loaded(&mut look, None);
     home.key(key(KeyCode::Char('/')), &mut look);
-    nothing(&click(&mut home, &mut look, (120, 30), "/config"), "");
+    nothing(
+        &click(&mut home, &mut look, (120, 30), "settings: language"),
+        "",
+    );
     let text = draw(&home, &look, 120, 30);
     assert!(
         text.lines()
@@ -5437,4 +5440,224 @@ fn mirrors_double_click_to_the_local_disk() {
     let text = draw(&home, &look, 150, 30);
     assert_eq!(text.matches("Sync off").count(), 2);
     assert!(text.contains("remote-only does not exist on the other side"));
+}
+
+/// Scans aliases through the command and the site table, including an already saved SFTP endpoint.
+#[test]
+fn selects_ssh_aliases_and_imports_in_order() {
+    use super::home::ssh_config::{candidates, directives};
+
+    let mut look = Look::new(
+        Language::English,
+        DEFAULT_THEME,
+        ColorMode::Plain,
+        Settings::default(),
+    );
+    let mut home = loaded(&mut look, Some((true, false)));
+    let mut saved = site(20, "acme-sftp", None, true);
+    saved.config.insert("port".to_owned(), "2222".to_owned());
+    nothing(
+        &home.reply(
+            Reply::Tree {
+                workspace: id(1),
+                outcome: Ok((Vec::new(), vec![saved])),
+            },
+            &mut look,
+        ),
+        "",
+    );
+    let size = (132, 34);
+    let [Ask::Call(Call::ScanSsh(request))] = command(&mut home, &mut look, "import")[..] else {
+        panic!("the import command scans the configuration");
+    };
+    assert!(draw(&home, &look, size.0, size.1).contains("Reading SSH configuration"));
+    let fixture = "Host saved\n HostName ACME-SFTP.example.com\n Port 2222\nHost first\n IdentityFile ~/.ssh/key\n ProxyJump ana@gateway:2201\nHost second";
+    let aliases = candidates(
+        directives(fixture).collect(),
+        std::path::Path::new("/tmp/ana"),
+        "",
+    );
+    nothing(
+        &home.reply(
+            Reply::SshScanned(request + 1, Ok(aliases.clone())),
+            &mut look,
+        ),
+        "",
+    );
+    nothing(
+        &home.reply(Reply::SshScanned(request, Ok(aliases)), &mut look),
+        "",
+    );
+    let text = draw(&home, &look, size.0, size.1);
+    assert!(text.contains("Already added"));
+    assert!(text.contains("ana@gateway:2201"));
+    nothing(
+        &click(&mut home, &mut look, size, "Import ~/.ssh/config"),
+        "",
+    );
+    nothing(&click(&mut home, &mut look, size, "saved"), "");
+    nothing(&home.key(key(KeyCode::Char(' ')), &mut look), "");
+    assert!(draw(&home, &look, size.0, size.1).contains("Enter import 2"));
+    nothing(&home.key(key(KeyCode::Char('a')), &mut look), "");
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    assert!(draw(&home, &look, size.0, size.1).contains("Enter import 0"));
+    nothing(&click(&mut home, &mut look, size, "second"), "");
+    assert!(draw(&home, &look, size.0, size.1).contains("Enter import 1"));
+    nothing(&home.key(key(KeyCode::Down), &mut look), "");
+    nothing(&home.key(key(KeyCode::Up), &mut look), "");
+    nothing(&home.key(key(KeyCode::Char('a')), &mut look), "");
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    assert!(matches!(home.overlay(), Some(Overlay::Vault { .. })));
+    home.paste("master password");
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![Ask::Call(Call::Unlock("master password".to_owned()))],
+    );
+    assert!(matches!(
+        home.reply(Reply::Unlocked(Ok(())), &mut look).as_slice(),
+        [Ask::Call(Call::ImportSite(workspace, candidate))]
+            if *workspace == id(1) && candidate.alias == "first"
+    ));
+    assert!(draw(&home, &look, size.0, size.1).contains("Creating sites"));
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    nothing(
+        &home.reply(Reply::SiteImported(id(2), Ok(())), &mut look),
+        "",
+    );
+    assert!(matches!(
+        home.reply(Reply::SiteImported(id(1), Ok(())), &mut look).as_slice(),
+        [Ask::Call(Call::ImportSite(_, candidate))] if candidate.alias == "second"
+    ));
+    assert_eq!(
+        home.reply(Reply::SiteImported(id(1), Ok(())), &mut look),
+        vec![Ask::Call(Call::Tree(id(1)))],
+    );
+    assert!(draw(&home, &look, size.0, size.1).contains("Imported 2 sites"));
+    assert_eq!(
+        home.key(key(KeyCode::Char('I')), &mut look),
+        vec![Ask::Call(Call::ScanSsh(request + 1))],
+    );
+    nothing(&click(&mut home, &mut look, size, "Esc cancel"), "");
+    nothing(
+        &home.reply(Reply::SshScanned(request + 1, Ok(Vec::new())), &mut look),
+        "closed import",
+    );
+}
+
+/// Reports scan and write failures, and refreshes after a partially completed import is cancelled.
+#[test]
+fn reports_ssh_import_failures_per_alias() {
+    use super::home::ssh_config::{candidates, directives};
+
+    let mut look = look();
+    let mut home = loaded(&mut look, Some((true, true)));
+    let fixture = "Host good broken locked\nHost broken\n IdentityFile ~/.ssh/missing\nHost locked\n IdentityFile ~/.ssh/key";
+    let aliases = candidates(
+        directives(fixture).collect(),
+        std::path::Path::new("/tmp/ana"),
+        "ana",
+    );
+    let size = (132, 34);
+    command(&mut home, &mut look, "import");
+    nothing(
+        &home.reply(
+            Reply::SshScanned(1, Err(refused("ssh_import_config"))),
+            &mut look,
+        ),
+        "",
+    );
+    assert!(draw(&home, &look, size.0, size.1).contains("Could not read the SSH configuration"));
+
+    home.key(key(KeyCode::Char('I')), &mut look);
+    nothing(
+        &home.reply(Reply::SshScanned(2, Ok(Vec::new())), &mut look),
+        "",
+    );
+    assert!(draw(&home, &look, size.0, size.1).contains("No SSH hosts to import."));
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    home.key(key(KeyCode::Char('I')), &mut look);
+    nothing(
+        &home.reply(Reply::SshScanned(3, Ok(aliases)), &mut look),
+        "",
+    );
+    assert!(matches!(
+        home.key(key(KeyCode::Enter), &mut look).as_slice(),
+        [Ask::Call(Call::ImportSite(_, candidate))] if candidate.alias == "good"
+    ));
+    assert!(matches!(
+        home.reply(Reply::SiteImported(id(1), Ok(())), &mut look).as_slice(),
+        [Ask::Call(Call::ImportSite(_, candidate))] if candidate.alias == "broken"
+    ));
+    assert!(matches!(
+        home.reply(Reply::SiteImported(id(1), Err(refused("ssh_import_key"))), &mut look).as_slice(),
+        [Ask::Call(Call::ImportSite(_, candidate))] if candidate.alias == "locked"
+    ));
+    nothing(
+        &home.reply(
+            Reply::SiteImported(id(1), Err(refused("vault_locked"))),
+            &mut look,
+        ),
+        "",
+    );
+    assert!(matches!(home.overlay(), Some(Overlay::Vault { .. })));
+    assert_eq!(
+        home.key(key(KeyCode::Esc), &mut look),
+        vec![Ask::Call(Call::Tree(id(1)))],
+    );
+    let text = draw(&home, &look, size.0, size.1);
+    assert!(text.contains("Imported 1 sites"));
+    assert!(text.contains("broken: Could not read the private key."));
+    nothing(&home.key(key(KeyCode::Down), &mut look), "");
+    nothing(&home.key(key(KeyCode::Up), &mut look), "");
+    nothing(&home.key(key(KeyCode::Char('z')), &mut look), "");
+    nothing(&click(&mut home, &mut look, size, "Esc cancel"), "");
+    nothing(
+        &home.reply(Reply::SiteImported(id(1), Ok(())), &mut look),
+        "",
+    );
+}
+
+/// Key imports need a configured vault, while password imports only need the workspace and session.
+#[test]
+fn handles_unavailable_ssh_import_prerequisites() {
+    use super::home::ssh_config::{candidates, directives};
+
+    let mut look = look();
+    let fixture = "Host keyed\n IdentityFile local-key\nHost password";
+    let aliases = candidates(
+        directives(fixture).collect(),
+        std::path::Path::new("/tmp"),
+        "ana",
+    );
+    let (mut home, _) = Home::new(session(), "ana@example.com", false);
+    command(&mut home, &mut look, "import");
+    home.reply(Reply::SshScanned(1, Ok(aliases.clone())), &mut look);
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    assert!(draw(&home, &look, 132, 34).contains("Choose a workspace before importing."));
+
+    let mut home = loaded(&mut look, Some((false, false)));
+    command(&mut home, &mut look, "import");
+    home.reply(Reply::SshScanned(1, Ok(aliases.clone())), &mut look);
+    assert!(matches!(
+        home.key(key(KeyCode::Enter), &mut look).as_slice(),
+        [Ask::Call(Call::ImportSite(_, candidate))] if candidate.alias == "password"
+    ));
+    assert_eq!(
+        home.reply(Reply::SiteImported(id(1), Ok(())), &mut look),
+        vec![Ask::Call(Call::Tree(id(1)))],
+    );
+    assert!(draw(&home, &look, 132, 34).contains("keyed:"));
+
+    let mut home = loaded(&mut look, None);
+    command(&mut home, &mut look, "import");
+    home.reply(Reply::SshScanned(1, Ok(aliases)), &mut look);
+    home.key(key(KeyCode::Enter), &mut look);
+    assert!(matches!(
+        home.reply(
+            Reply::SiteImported(id(1), Err(refused("unauthenticated"))),
+            &mut look
+        )
+        .as_slice(),
+        [Ask::Leave(Some(_))]
+    ));
 }

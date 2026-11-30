@@ -143,6 +143,7 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
     let redraw = Arc::new(AtomicBool::new(false));
     let ports = runtime::Ports {
         config_path,
+        ssh_home: directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_owned()),
         tokens,
         open_browser: Arc::new(open_browser),
         copy: Arc::new(copy_to_clipboard),

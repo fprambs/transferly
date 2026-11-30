@@ -1,6 +1,7 @@
 //! The searchable site table, its forms, and the effects of site management.
 
 mod form;
+mod import;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Margin, Position};
@@ -18,13 +19,14 @@ use crate::ui::mouse::{MouseKind, first_row, footer_key, key, row};
 use self::form::Form;
 
 /// Actions presented in the table's shortcut bar.
-const SHORTCUTS: [KeyCode; 8] = [
+const SHORTCUTS: [KeyCode; 9] = [
     KeyCode::Enter,
     KeyCode::Char('N'),
     KeyCode::Char('E'),
     KeyCode::Char('D'),
     KeyCode::Char('C'),
     KeyCode::Char('M'),
+    KeyCode::Char('I'),
     KeyCode::Char('/'),
     KeyCode::Esc,
 ];
@@ -41,9 +43,20 @@ enum Draft {
 #[derive(Debug, Clone, PartialEq)]
 enum Dialog {
     Loading(Draft),
+    Scan,
+    Import(import::Picker),
+    Importing(import::Batch),
+    ImportErrors {
+        summary: String,
+        errors: Vec<String>,
+        scroll: u16,
+    },
     Form(Box<Form>),
     Delete(Uuid),
-    Move { site: Uuid, selected: usize },
+    Move {
+        site: Uuid,
+        selected: usize,
+    },
 }
 
 /// An operation that can be suspended and retried by a shared popup.
@@ -150,7 +163,7 @@ impl Home {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let mut asks = Vec::new();
         if let Some(dialog) = view.dialog.take() {
-            if key.code != KeyCode::Esc {
+            if key.code != KeyCode::Esc || matches!(dialog, Dialog::Importing(_)) {
                 self.site_dialog_key(&mut view, dialog, key, look, &mut asks);
             }
         } else if view.searching {
@@ -177,6 +190,12 @@ impl Home {
                 KeyCode::Home | KeyCode::Char('g') => view.selected = 0,
                 KeyCode::End | KeyCode::Char('G') => view.selected = end,
                 KeyCode::Char('/') => view.searching = true,
+                KeyCode::Char('I') if !control => {
+                    self.notice = None;
+                    self.ssh_request = self.ssh_request.wrapping_add(1);
+                    view.dialog = Some(Dialog::Scan);
+                    asks.push(Ask::Call(Call::ScanSsh(self.ssh_request)));
+                }
                 KeyCode::Char('n' | 'N') if !control => {
                     self.start_draft(&mut view, Draft::New, look, &mut asks);
                 }
@@ -263,6 +282,38 @@ impl Home {
                     form.handle(key, &self.collections);
                 }
                 view.dialog = Some(Dialog::Form(form));
+            }
+            Dialog::Import(mut picker) => {
+                if key.code == KeyCode::Enter
+                    && let Some(batch) = picker.batch()
+                {
+                    let (dialog, calls) = self.advance_import(batch, look);
+                    view.dialog = dialog;
+                    asks.extend(calls);
+                } else {
+                    picker.handle(key.code);
+                    view.dialog = Some(Dialog::Import(picker));
+                }
+            }
+            Dialog::ImportErrors {
+                summary,
+                errors,
+                mut scroll,
+            } => {
+                match key.code {
+                    KeyCode::Up => scroll = scroll.saturating_sub(1),
+                    KeyCode::Down => {
+                        scroll = scroll
+                            .saturating_add(1)
+                            .min(u16::try_from(errors.len().saturating_sub(1)).unwrap_or(u16::MAX));
+                    }
+                    _ => {}
+                }
+                view.dialog = Some(Dialog::ImportErrors {
+                    summary,
+                    errors,
+                    scroll,
+                });
             }
             other => view.dialog = Some(other),
         }
@@ -669,6 +720,39 @@ impl Home {
         let m = &look.messages;
         let palette = &look.palette;
         match &view.dialog {
+            Some(Dialog::Scan) => import::render_status(
+                frame,
+                look,
+                &m.get("sshImport.title"),
+                Paragraph::new(m.get("sshImport.loading")),
+                true,
+            ),
+            Some(Dialog::Import(picker)) => picker.render(frame, look),
+            Some(Dialog::Importing(_)) => import::render_status(
+                frame,
+                look,
+                &m.get("sshImport.title"),
+                Paragraph::new(m.get("sshImport.working")),
+                false,
+            ),
+            Some(Dialog::ImportErrors {
+                summary,
+                errors,
+                scroll,
+            }) => import::render_status(
+                frame,
+                look,
+                summary,
+                Paragraph::new(
+                    errors
+                        .iter()
+                        .map(|error| error_line(error, palette))
+                        .collect::<Vec<_>>(),
+                )
+                .wrap(super::Wrap { trim: true })
+                .scroll((*scroll, 0)),
+                true,
+            ),
             Some(Dialog::Loading(_)) => {
                 let inside = popup(
                     frame,
@@ -826,7 +910,17 @@ impl Home {
                 &look.messages.get("siteView.deleteKeys"),
                 &[KeyCode::Enter, KeyCode::Esc],
             ),
-            Dialog::Loading(_) => None,
+            Dialog::Import(picker) => {
+                picker.click(area, point, look);
+                None
+            }
+            Dialog::Scan | Dialog::ImportErrors { .. } => footer_key(
+                import::bounds(area),
+                point,
+                &look.messages.get("siteView.cancel"),
+                &[KeyCode::Esc],
+            ),
+            Dialog::Loading(_) | Dialog::Importing(_) => None,
         }
     }
 }

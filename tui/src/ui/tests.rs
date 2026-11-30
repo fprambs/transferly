@@ -514,6 +514,7 @@ pub(super) fn ports(
 ) -> Ports {
     Ports {
         config_path: dir.join(crate::config::FILE_NAME),
+        ssh_home: Some(dir.to_owned()),
         tokens,
         open_browser: browser,
         copy: Arc::new(move |text: &str| copied.lock().expect("copied").push(text.to_owned())),
