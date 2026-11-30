@@ -15,3 +15,5 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-apple-d
 install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 # Whether to install an updater program
 install-updater = false
+# Sign the provenance of every archive with GitHub's attestations (Sigstore); check one with `gh attestation verify <file> -R fprambs/transferly`
+github-attestations = true
