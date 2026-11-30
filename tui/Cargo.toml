@@ -6,7 +6,7 @@ resolver = "3"
 
 [package]
 name = "transferly-tui"
-version = "1.1.0-rc.1"
+version = "1.1.0-rc.2"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
