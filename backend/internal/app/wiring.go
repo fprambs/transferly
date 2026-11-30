@@ -142,8 +142,10 @@ func newWiring(cfg config.Config, logger *slog.Logger, store *postgres.Store, in
 	var mcpOAuth *mcpaccess.OAuth
 	if cfg.MCPClientID != "" {
 		mcpOAuth = &mcpaccess.OAuth{
-			Client: mcpaccess.OAuthClient{ID: cfg.MCPClientID, Resource: cfg.BaseURL + "/mcp"},
-			Store:  store, Clock: system,
+			Client: mcpaccess.OAuthClient{
+				ID: cfg.MCPClientID, Resource: cfg.BaseURL + "/mcp", LoopbackCallback: cfg.MCPLoopbackCallback,
+			},
+			Store: store, Clock: system,
 		}
 	}
 	return wiring{

@@ -63,6 +63,8 @@ type Config struct {
 	CLILogin bool
 	// MCPClientID is the preregistered OAuth client ID. Empty disables MCP OAuth.
 	MCPClientID string
+	// MCPLoopbackCallback optionally registers an exact callback for Claude Code.
+	MCPLoopbackCallback string
 	// AllowedNetworks lists the private networks sites may point to; public addresses are always allowed.
 	AllowedNetworks []netip.Prefix
 	// TrustedProxies lists the IP addresses or networks whose X-Forwarded-For header is believed.
@@ -127,23 +129,24 @@ func (c Config) CookieSecure() bool {
 // All validation errors are returned joined.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		HTTPAddr:          valueOr(getenv("TRANSFERLY_HTTP_ADDR"), defaultHTTPAddr),
-		DatabaseURL:       getenv("TRANSFERLY_DATABASE_URL"),
-		LogLevel:          strings.ToLower(valueOr(getenv("TRANSFERLY_LOG_LEVEL"), defaultLogLevel)),
-		ShutdownTimeout:   defaultShutdownTimeout,
-		AutoMigrate:       true,
-		DataDir:           valueOr(getenv("TRANSFERLY_DATA_DIR"), defaultDataDir),
-		BaseURL:           valueOr(getenv("TRANSFERLY_BASE_URL"), defaultBaseURL),
-		SessionIdle:       defaultSessionIdle,
-		SessionMax:        defaultSessionMax,
-		CLISessionIdle:    defaultCLISessionIdle,
-		CLISessionMax:     defaultCLISessionMax,
-		CLILogin:          true,
-		MCPClientID:       strings.TrimSpace(getenv("TRANSFERLY_MCP_CLIENT_ID")),
-		JanitorInterval:   defaultJanitor,
-		ActivityRetention: defaultActivityRetention,
-		TransferLimits:    TransferLimits{Global: 32, PerWorkspace: 16, PerUser: 8, PerSite: 4},
-		QuickConnectBurst: defaultQuickBurst,
+		HTTPAddr:            valueOr(getenv("TRANSFERLY_HTTP_ADDR"), defaultHTTPAddr),
+		DatabaseURL:         getenv("TRANSFERLY_DATABASE_URL"),
+		LogLevel:            strings.ToLower(valueOr(getenv("TRANSFERLY_LOG_LEVEL"), defaultLogLevel)),
+		ShutdownTimeout:     defaultShutdownTimeout,
+		AutoMigrate:         true,
+		DataDir:             valueOr(getenv("TRANSFERLY_DATA_DIR"), defaultDataDir),
+		BaseURL:             valueOr(getenv("TRANSFERLY_BASE_URL"), defaultBaseURL),
+		SessionIdle:         defaultSessionIdle,
+		SessionMax:          defaultSessionMax,
+		CLISessionIdle:      defaultCLISessionIdle,
+		CLISessionMax:       defaultCLISessionMax,
+		CLILogin:            true,
+		MCPClientID:         strings.TrimSpace(getenv("TRANSFERLY_MCP_CLIENT_ID")),
+		MCPLoopbackCallback: strings.TrimSpace(getenv("TRANSFERLY_MCP_LOOPBACK_CALLBACK")),
+		JanitorInterval:     defaultJanitor,
+		ActivityRetention:   defaultActivityRetention,
+		TransferLimits:      TransferLimits{Global: 32, PerWorkspace: 16, PerUser: 8, PerSite: 4},
+		QuickConnectBurst:   defaultQuickBurst,
 		Google: Google{
 			ClientID:     getenv("TRANSFERLY_GOOGLE_CLIENT_ID"),
 			ClientSecret: getenv("TRANSFERLY_GOOGLE_CLIENT_SECRET"),
@@ -230,6 +233,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.MCPClientID != "" && !cfg.CookieSecure() {
 		errs = append(errs, errors.New("TRANSFERLY_MCP_CLIENT_ID requires an HTTPS TRANSFERLY_BASE_URL"))
 	}
+	if cfg.MCPLoopbackCallback != "" && (cfg.MCPClientID == "" || !validMCPLoopbackCallback(cfg.MCPLoopbackCallback)) {
+		errs = append(errs, errors.New("TRANSFERLY_MCP_LOOPBACK_CALLBACK requires TRANSFERLY_MCP_CLIENT_ID and an exact http://localhost:PORT/callback or http://127.0.0.1:PORT/callback"))
+	}
+
 	if domain := getenv("TRANSFERLY_DOMAIN"); domain != "" && !strings.EqualFold(origin, "https://"+domain) {
 		errs = append(errs, errors.New("TRANSFERLY_BASE_URL must match https://TRANSFERLY_DOMAIN when a domain is configured"))
 	}
@@ -339,6 +346,18 @@ func parseOrigin(raw string) (string, error) {
 		return "", errors.New("want an http or https origin such as https://files.example.com")
 	}
 	return u.Scheme + "://" + u.Host, nil
+}
+
+// validMCPLoopbackCallback accepts only canonical loopback URLs with a fixed port and path.
+func validMCPLoopbackCallback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port <= 65535 && (host == "localhost" || host == "127.0.0.1") &&
+		raw == "http://"+host+":"+strconv.Itoa(port)+"/callback"
 }
 
 // splitList splits a comma separated list, trimming blanks and dropping empty items.

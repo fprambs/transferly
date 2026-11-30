@@ -19,11 +19,17 @@ import (
 	"github.com/fprambs/transferly/internal/transport/httpapi"
 )
 
-// TestMCPConsent exercises MCP discovery, OAuth and scoped tool calls over HTTPS.
+// TestMCPConsent exercises hosted and local client callbacks over HTTPS.
 func TestMCPConsent(t *testing.T) {
+	t.Run("hosted", func(t *testing.T) { verifyMCPConsent(t, "") })
+	t.Run("local", func(t *testing.T) { verifyMCPConsent(t, "http://localhost:8765/callback") })
+}
+
+// verifyMCPConsent exercises discovery, OAuth and scoped tool calls.
+func verifyMCPConsent(t *testing.T, loopback string) {
 	server := httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
-	client := mcpaccess.OAuthClient{ID: "claude", Resource: origin + "/mcp"}
+	client := mcpaccess.OAuthClient{ID: "claude", Resource: origin + "/mcp", LoopbackCallback: loopback}
 	oauth := &mcpaccess.OAuth{Client: client, Clock: clock.System{}}
 	var deps *httpapi.Deps
 	a := newAPI(t, func(d *httpapi.Deps) {
@@ -57,9 +63,18 @@ func TestMCPConsent(t *testing.T) {
 	verifier := strings.Repeat("a", 43)
 	challenge, _ := auth.S256Challenge(verifier)
 	params := url.Values{
-		"client_id": {client.ID}, "resource": {client.Resource}, "redirect_uri": {mcpaccess.ClaudeRedirectURI},
+		"client_id": {client.ID}, "resource": {client.Resource}, "redirect_uri": {client.Callback()},
 		"response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {challenge}, "state": {"opaque+state"},
 	}
+	rejected := url.Values{
+		"client_id": {client.ID}, "resource": {client.Resource}, "redirect_uri": {client.Callback() + "/other"},
+		"response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {challenge}, "state": {"opaque+state"},
+	}
+	if response := mcpHTTPS(t, server, http.MethodGet, authorization+"?"+rejected.Encode(), "", "", nil, ""); response.Status != 400 ||
+		response.Header.Get("Location") != "" {
+		t.Fatalf("unregistered callback = %d", response.Status)
+	}
+
 	path := authorization + "?" + params.Encode()
 	send := func(method, body string, session *http.Cookie) reply {
 		t.Helper()
@@ -93,13 +108,13 @@ func TestMCPConsent(t *testing.T) {
 	}
 	result := send(http.MethodPost, form(csrf, target), cookie)
 	callback, err := url.Parse(result.Header.Get("Location"))
-	if err != nil || result.Status != 303 || callback.Scheme+"://"+callback.Host+callback.Path != mcpaccess.ClaudeRedirectURI ||
+	if err != nil || result.Status != 303 || callback.Scheme+"://"+callback.Host+callback.Path != client.Callback() ||
 		callback.Query().Get("state") != "opaque+state" || callback.Query().Get("iss") != origin {
 		t.Fatalf("unexpected consent callback status %d, error %v", result.Status, err)
 	}
 	exchange := url.Values{
 		"grant_type": {"authorization_code"}, "code": {callback.Query().Get("code")},
-		"client_id": {client.ID}, "resource": {client.Resource}, "redirect_uri": {mcpaccess.ClaudeRedirectURI}, "code_verifier": {verifier},
+		"client_id": {client.ID}, "resource": {client.Resource}, "redirect_uri": {client.Callback()}, "code_verifier": {verifier},
 	}
 	tokenRequest := func(form url.Values) reply {
 		t.Helper()

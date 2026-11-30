@@ -281,6 +281,7 @@ Variables principales del despliegue con Docker Compose:
 | `TRANSFERLY_TRUSTED_PROXIES` | Proxies de confianza, para conocer la IP real del cliente | ninguno en el binario; Compose confía solo en Caddy (`172.30.252.3`) |
 | `TRANSFERLY_GOOGLE_CLIENT_ID`, `TRANSFERLY_GOOGLE_CLIENT_SECRET` | Cliente OAuth registrado en Google Cloud, para los sitios de Google Drive ([guía](docs/guides/google.md)) | ninguno |
 | `TRANSFERLY_MCP_CLIENT_ID` | ID del cliente OAuth preregistrado de Claude. Requiere un `TRANSFERLY_BASE_URL` HTTPS | vacío (MCP deshabilitado) |
+| `TRANSFERLY_MCP_LOOPBACK_CALLBACK` | Callback exacto del cliente Claude Code. Admite `http://localhost:PUERTO/callback` o `http://127.0.0.1:PUERTO/callback` | vacío (callback de Claude web) |
 | `TRANSFERLY_CLI_LOGIN` | Permite iniciar sesión desde la terminal (`transferly-tui`) aprobándolo en el navegador ([ADR-0029](docs/adr/0029-terminal-client-and-browser-login.md)); `false` lo apaga | `true` |
 | `TRANSFERLY_CLI_SESSION_IDLE`, `TRANSFERLY_CLI_SESSION_MAX` | Cuánto dura una sesión de terminal sin uso y como máximo, en horas de Go (no admite días) | `168h` (7 días) y `720h` (30 días) |
 
@@ -289,6 +290,31 @@ Las redes permitidas y los límites también se cambian en caliente desde el pan
 Con MCP habilitado, la URL del conector es `/mcp` en el dominio público de Transferly.
 En `/oauth/mcp/links` cada usuario puede ver sus vínculos de Claude, desbloquearlos, bloquearlos o revocarlos.
 Las herramientas solo devuelven nombres de conexiones y metadatos de archivos dentro del alcance aprobado.
+
+**Self-hosted con Claude web.** Configura el dominio HTTPS público y `TRANSFERLY_MCP_CLIENT_ID` con el ID que usará Claude. Deja vacío `TRANSFERLY_MCP_LOOPBACK_CALLBACK` y registra `https://tu-dominio/mcp` como conector personalizado.
+
+**Local con Claude Code.** Cada instancia registra un cliente OAuth y un callback. Para una instancia local, agrega estas variables al `.env` de Docker Compose y levanta el perfil HTTPS con `docker compose --profile https up -d --build`.
+
+```dotenv
+TRANSFERLY_DOMAIN=localhost
+TRANSFERLY_BASE_URL=https://localhost
+TRANSFERLY_CADDY_HTTP_PUBLISH=127.0.0.1:80
+TRANSFERLY_CADDY_HTTPS_PUBLISH=127.0.0.1:443
+TRANSFERLY_MCP_CLIENT_ID=transferly-local
+TRANSFERLY_MCP_LOOPBACK_CALLBACK=http://localhost:8765/callback
+```
+
+Con Caddy en marcha, copia el certificado raíz e impórtalo al almacén de confianza que utilizan tu navegador y Claude Code. [HTTPS local de Caddy](https://caddyserver.com/docs/automatic-https#local-https)
+
+```sh
+docker compose --profile https cp caddy:/data/caddy/pki/authorities/local/root.crt ./transferly-local-ca.crt
+```
+
+Con Claude Code instalado, registra el cliente público y completa el consentimiento desde `/mcp`. [OAuth con puerto de callback fijo](https://code.claude.com/docs/en/mcp#use-a-fixed-oauth-callback-port)
+
+```sh
+claude mcp add --transport http --client-id transferly-local --callback-port 8765 transferly https://localhost/mcp
+```
 
 ## Versiones
 
