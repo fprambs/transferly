@@ -11,9 +11,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/fprambs/transferly/internal/adapters/clock"
 	"github.com/fprambs/transferly/internal/adapters/store/postgres"
 	"github.com/fprambs/transferly/internal/adapters/store/postgres/db"
 	"github.com/fprambs/transferly/internal/adapters/store/postgres/pgtest"
+	"github.com/fprambs/transferly/internal/core/auth"
 	"github.com/fprambs/transferly/internal/core/mcpaccess"
 	"github.com/fprambs/transferly/internal/core/workspace"
 )
@@ -202,5 +204,75 @@ func TestMCPAuthorizationCodes(t *testing.T) {
 	store.Close()
 	if _, err := store.ExchangeMCPAuthorizationCode(ctx, exchange, access, refresh); err == nil {
 		t.Fatal("closed database issued tokens")
+	}
+}
+
+// TestMCPOAuth checks credential issuance, PKCE and rotation against PostgreSQL.
+func TestMCPOAuth(t *testing.T) {
+	ctx := t.Context()
+	store, err := postgres.Open(ctx, pgtest.MigratedDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	user, link := uuid.New(), uuid.New()
+	if _, err := store.DB().Exec(ctx, `INSERT INTO users (id, email, password_hash) VALUES ($1, 'oauth@example.invalid', 'x')`, user); err != nil {
+		t.Fatal(err)
+	}
+	queries := db.New(store.DB())
+	client := mcpaccess.OAuthClient{ID: "claude", Resource: "https://files.example.invalid/mcp"}
+	if err := queries.InsertMCPLink(ctx, db.InsertMCPLinkParams{ID: link, UserID: user, ClientID: client.ID}); err != nil {
+		t.Fatal(err)
+	}
+	oauth := mcpaccess.OAuth{Client: client, Store: store, Clock: clock.System{}}
+	verifier := strings.Repeat("a", 43)
+	challenge, _ := auth.S256Challenge(verifier)
+	request := mcpaccess.AuthorizationRequest{
+		ClientID: client.ID, Resource: client.Resource, RedirectURI: mcpaccess.ClaudeRedirectURI,
+		ResponseType: "code", ChallengeMethod: "S256", Challenge: challenge, State: "state",
+	}
+	invalid := request
+	invalid.State = ""
+	if code, err := oauth.Approve(ctx, link, invalid); code != "" || err != mcpaccess.ErrInvalidAuthorization {
+		t.Fatal("invalid approval returned a code or unexpected error")
+	}
+	if code, err := oauth.Approve(ctx, uuid.New(), request); code != "" || err == nil {
+		t.Fatal("missing link returned a code or no error")
+	}
+	code, err := oauth.Approve(ctx, link, request)
+	if err != nil || code == "" {
+		t.Fatal("valid approval failed", err)
+	}
+	reject := func(tokens mcpaccess.Tokens, err error) {
+		t.Helper()
+		if tokens != (mcpaccess.Tokens{}) || err != mcpaccess.ErrInvalidAuthorization {
+			t.Fatal("invalid grant returned credentials or unexpected error")
+		}
+	}
+	exchange := mcpaccess.CodeExchange{ClientID: client.ID, Resource: client.Resource, RedirectURI: request.RedirectURI}
+	for _, wrong := range []string{"short", strings.Repeat("b", 43)} {
+		exchange.Verifier = wrong
+		reject(oauth.Exchange(ctx, code, exchange))
+	}
+	exchange.Verifier = verifier
+	first, err := oauth.Exchange(ctx, code, exchange)
+	if err != nil || first.Access == "" || first.Refresh == "" || first.Access == first.Refresh {
+		t.Fatal("code exchange failed", err)
+	}
+	reject(oauth.Exchange(ctx, code, exchange))
+	reject(oauth.Refresh(ctx, client.ID, client.Resource+"/other", first.Refresh))
+	second, err := oauth.Refresh(ctx, client.ID, client.Resource, first.Refresh)
+	if err != nil || second.Access == "" || second.Refresh == "" || second.Access == first.Access || second.Refresh == first.Refresh {
+		t.Fatal("refresh rotation failed", err)
+	}
+	reject(oauth.Refresh(ctx, client.ID, client.Resource, first.Refresh))
+	hash := sha256.Sum256([]byte(second.Access))
+	check := db.ActiveMCPAccessTokenParams{AccessHash: hash[:], Resource: client.Resource, CheckedAt: oauth.Clock.Now()}
+	if token, err := queries.ActiveMCPAccessToken(ctx, check); err != nil || token.UserID != user {
+		t.Fatal("access digest lookup failed", err)
+	}
+	check.AccessHash = []byte(second.Access)
+	if _, err := queries.ActiveMCPAccessToken(ctx, check); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("raw credential returned a token or unexpected error")
 	}
 }

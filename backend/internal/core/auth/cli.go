@@ -269,14 +269,20 @@ func validRedirect(raw string) bool {
 
 // MatchesS256Verifier reports whether verifier is a well-formed PKCE verifier whose S256 challenge is challenge, in constant time.
 func MatchesS256Verifier(verifier, challenge string) bool {
+	derived, ok := S256Challenge(verifier)
+	return ok && subtle.ConstantTimeCompare([]byte(derived), []byte(challenge)) == 1
+}
+
+// S256Challenge derives the unpadded SHA-256 challenge for a valid PKCE verifier.
+func S256Challenge(verifier string) (string, bool) {
 	if len(verifier) < minVerifierLength || len(verifier) > maxVerifierLength {
-		return false
+		return "", false
 	}
 	for _, r := range verifier {
 		if !strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~", r) {
-			return false
+			return "", false
 		}
 	}
 	sum := sha256.Sum256([]byte(verifier))
-	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
+	return base64.RawURLEncoding.EncodeToString(sum[:]), true
 }
