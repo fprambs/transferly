@@ -8,6 +8,7 @@ pub mod login;
 pub mod platform;
 pub mod secrets;
 pub mod ui;
+pub mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -44,10 +45,14 @@ pub enum Command {
     Logout,
     /// Show the privacy, cookies and terms notice.
     Privacy,
+    /// Install the latest release of transferly-tui from GitHub, if it is newer.
+    Update,
 }
 
 /// Runs the command line and returns the exit status.
+#[rustfmt::skip]
 pub fn run(cli: &Cli) -> ExitCode {
+    if matches!(cli.command, Some(Command::Update)) { return platform::update(); }
     run_in(cli, config::default_dir(), platform::interface)
 }
 
@@ -88,7 +93,8 @@ fn run_in(
     runtime.block_on(async {
         match command {
             Command::Login { server, paste } => commands::login(&mut ctx, server, *paste).await,
-            Command::Status => commands::status(&mut ctx).await,
+            // `run` installs updates before this point, so a stray Update only shows where the terminal is signed in.
+            Command::Status | Command::Update => commands::status(&mut ctx).await,
             Command::Logout => commands::logout(&mut ctx).await,
             Command::Privacy => {
                 let language = i18n::Language::from_env(|name| std::env::var(name).ok());

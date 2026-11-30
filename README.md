@@ -37,6 +37,7 @@ Está pensado para equipos: cada persona tiene su cuenta y su espacio personal, 
 
 - [¿Por qué Transferly?](#por-qué-transferly)
 - [Inicio rápido](#inicio-rápido)
+- [Usar desde la terminal](#usar-desde-la-terminal)
 - [Características](#características)
   - [Explorador y transferencias](#explorador-y-transferencias)
   - [Servidores, nubes y formas de conectarse](#servidores-nubes-y-formas-de-conectarse)
@@ -83,6 +84,25 @@ TRANSFERLY_DOMAIN=transferly.tuempresa.com TRANSFERLY_BASE_URL=https://transferl
 ```
 
 La imagen corre sin privilegios, con el sistema de archivos de solo lectura y sin capacidades del kernel.
+
+## Usar desde la terminal
+
+`transferly-tui` es el cliente de terminal: dos paneles (tu disco a la izquierda, tus sitios a la derecha), transferencias con
+barras de progreso, vistas previas de texto, CSV y Excel, y el mismo inicio de sesión que la web, aprobado en el navegador.
+
+```sh
+# Linux y macOS
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/fprambs/transferly/releases/latest/download/transferly-tui-installer.sh | sh
+```
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/fprambs/transferly/releases/latest/download/transferly-tui-installer.ps1 | iex"
+```
+
+Después, `transferly-tui login files.example.com` y `transferly-tui` para abrirlo; `?` muestra todas las teclas y `Ctrl+K` busca
+cualquier acción. Una vez al día comprueba si hay una versión nueva (solo pregunta a GitHub; se desactiva en `/config`), y
+`/update` o `transferly-tui update` la instalan.
 
 ## Características
 

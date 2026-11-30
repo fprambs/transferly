@@ -62,6 +62,8 @@ pub struct Ports {
     pub mouse: Arc<dyn Fn(bool) + Send + Sync>,
     /// Opens a file in the editor and waits for it to exit.
     pub edit: Arc<Editor>,
+    /// Where the latest release is asked for once a day.
+    pub releases: Url,
     /// Address the listener of the callback takes.
     pub listen_on: String,
     /// How long to wait for the browser.
@@ -119,6 +121,17 @@ pub async fn run(
                         ports.wait,
                         results.clone(),
                     )));
+                }
+                Effect::CheckUpdates => {
+                    let (results, path, releases) = (
+                        results.clone(),
+                        ports.config_path.clone(),
+                        ports.releases.clone(),
+                    );
+                    tokio::spawn(async move {
+                        let found = check_updates(&path, &releases, unix_now()).await;
+                        let _ = results.send(Event::UpdateAvailable(found)).await;
+                    });
                 }
                 Effect::Probe(server) => {
                     let results = results.clone();
@@ -411,6 +424,29 @@ fn save_settings(
     let mut config = Config::load(config_path).map_err(said)?;
     config.settings = settings;
     config.save(config_path).map_err(said)
+}
+
+/// The seconds since the Unix epoch, or zero on a clock set before it.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Asks GitHub for a newer release when a day passed since the last check, remembering when it asked; failures stay silent.
+async fn check_updates(path: &Path, releases: &Url, now: i64) -> Option<String> {
+    {
+        let _write = CONFIG_WRITE.lock().expect("config writer");
+        let mut config = Config::load(path).ok()?;
+        if !crate::update::due(config.update_checked_at, now) {
+            return None;
+        }
+        config.update_checked_at = Some(now);
+        config.save(path).ok()?;
+    }
+    crate::update::latest(releases, crate::update::VERSION).await
 }
 
 /// Updates one account's folders without replacing other accounts or settings.
@@ -2309,5 +2345,35 @@ mod tests {
             .is_err(),
             "the site has no such folder"
         );
+    }
+
+    /// The daily check asks GitHub once a day, remembers when, and says nothing when the configuration cannot be read.
+    #[tokio::test]
+    async fn checks_for_updates_once_a_day() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"tag_name": "v99.0.0"})),
+            )
+            .mount(&server)
+            .await;
+        let releases: Url = server.uri().parse().expect("url");
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("config.json");
+        assert_eq!(
+            check_updates(&path, &releases, 1_000).await.as_deref(),
+            Some("99.0.0")
+        );
+        assert_eq!(
+            Config::load(&path).expect("config").update_checked_at,
+            Some(1_000)
+        );
+        assert_eq!(check_updates(&path, &releases, 2_000).await, None);
+        assert_eq!(check_updates(dir.path(), &releases, 1_000).await, None);
+        assert!(unix_now() > 1_000);
     }
 }

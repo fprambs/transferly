@@ -522,6 +522,7 @@ pub(super) fn ports(
         notify: Arc::new(|_, _| {}),
         mouse: Arc::new(|_| {}),
         edit: Arc::new(|_| Ok(())),
+        releases: "http://127.0.0.1:9/latest".parse().expect("releases"),
         listen_on: crate::login::LOOPBACK.to_owned(),
         wait: Duration::from_secs(5),
         tick: Duration::from_millis(10),

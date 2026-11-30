@@ -43,6 +43,8 @@ pub enum Failure {
 pub enum Event {
     /// A key was pressed.
     Key(KeyEvent),
+    /// The answer of the daily check: the version of a newer release, if GitHub has one.
+    UpdateAvailable(Option<String>),
     /// A mouse button or wheel action.
     Mouse {
         /// The action at the pointer.
@@ -186,6 +188,8 @@ pub enum Effect {
     Notify(String),
     /// Leave the interface.
     Quit,
+    /// Ask GitHub, at most once a day, whether a newer release exists.
+    CheckUpdates,
 }
 
 /// The screen the interface shows.
@@ -277,6 +281,7 @@ pub struct App {
     area: Cell<Rect>,
     click: Option<(Position, Instant)>,
     notifications: Notifications,
+    update: bool,
 }
 
 impl App {
@@ -310,6 +315,7 @@ impl App {
             area: Cell::default(),
             click: None,
             notifications: Notifications::new(),
+            update: false,
         };
         if let Some(kept) = setup.signed_in {
             app.pending = app.enter(&kept.server, &kept.email, kept.token);
@@ -320,6 +326,25 @@ impl App {
     /// What the interface must do as it starts, such as loading the main screen of a kept session.
     pub fn start(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.pending)
+    }
+
+    /// Tells the main screen that a newer release can be installed with /update.
+    fn update_available(&mut self, version: Option<&str>) -> Vec<Effect> {
+        if let (Some(version), Screen::Main(home)) = (version, &mut self.screen) {
+            home.say(
+                self.look
+                    .messages
+                    .fill("main.updateAvailable", &[("version", version)]),
+                false,
+            );
+        }
+        Vec::new()
+    }
+
+    /// Whether the person asked to install the latest release when the interface closes.
+    #[must_use]
+    pub fn update_requested(&self) -> bool {
+        self.update
     }
 
     /// Opens the main screen of a session.
@@ -333,7 +358,11 @@ impl App {
         let (mut home, asks) = Home::new(session.clone(), email, self.look.settings.hidden_files);
         home.folders = Self::account_folders(&self.folders, &session, email);
         self.screen = Screen::Main(Box::new(home));
-        self.asks(&session, asks)
+        let mut effects = self.asks(&session, asks);
+        if self.look.settings.check_updates {
+            effects.push(Effect::CheckUpdates);
+        }
+        effects
     }
 
     /// Selects the local history that belongs to this server and account.
@@ -381,6 +410,10 @@ impl App {
                     return effects;
                 }
                 Ask::Quit => effects.push(Effect::Quit),
+                Ask::Update => {
+                    self.update = true;
+                    effects.push(Effect::Quit);
+                }
             }
         }
         effects
@@ -606,6 +639,7 @@ impl App {
                 _ => Vec::new(),
             },
             Event::LoggedOut(outcome) => self.logged_out(outcome),
+            Event::UpdateAvailable(version) => self.update_available(version.as_deref()),
             Event::Saved(outcome) => {
                 if let (Err(reason), Screen::Main(home)) = (outcome, &mut self.screen) {
                     home.say(

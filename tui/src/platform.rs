@@ -72,6 +72,34 @@ fn notification_sequence(title: &str, body: &str, tmux: bool) -> String {
     }
 }
 
+/// Runs the installer of the latest release and tells whether it succeeded.
+#[must_use]
+pub fn run_installer() -> bool {
+    let (program, args) = crate::update::installer(cfg!(windows));
+    std::process::Command::new(program)
+        .args(args)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Runs `transferly-tui update`.
+pub fn update() -> std::process::ExitCode {
+    let (Ok(releases), Ok(runtime)) = (
+        url::Url::parse(crate::update::RELEASES),
+        tokio::runtime::Runtime::new(),
+    ) else {
+        return std::process::ExitCode::FAILURE;
+    };
+    match runtime.block_on(crate::update::command(
+        &mut std::io::stdout(),
+        &releases,
+        &run_installer,
+    )) {
+        Ok(true) => std::process::ExitCode::SUCCESS,
+        _ => std::process::ExitCode::FAILURE,
+    }
+}
+
 /// Applies mouse capture to the terminal.
 fn mouse_capture(enabled: bool) -> std::io::Result<()> {
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -193,6 +221,7 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
                 outcome
             }
         }),
+        releases: url::Url::parse(crate::update::RELEASES).map_err(std::io::Error::other)?,
         listen_on: crate::login::LOOPBACK.to_owned(),
         wait: crate::commands::BROWSER_WAIT,
         tick: std::time::Duration::from_millis(120),
@@ -225,6 +254,11 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
     let _ = mouse_capture(false);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
+    if result.is_ok() && app.update_requested() && !run_installer() {
+        eprintln!(
+            "transferly-tui: the installer failed; run `transferly-tui update` to try again."
+        );
+    }
     result
 }
 
