@@ -58,9 +58,9 @@
     "signedOut": "Sesión cerrada en {server}.",
     "notSignedOut": "No se pudo cerrar la sesión: {reason}",
     "notSaved": "No se pudieron guardar los ajustes: {reason}",
-    "keysSites": "Enter abrir · w workspace · / comandos · ? ayuda · q salir",
-    "keysExplorer": "F1 Ayuda · Tab Panel · Enter Abrir · F3 Ver · F4 Editar · F5 Copiar · F6 Renombrar · F7 Carpeta · F8 Borrar · F9 Menú · F10 Salir",
-    "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda"
+    "keysSites": "Enter abrir · w workspace · / comandos · ? ayuda · q salir · Ctrl+K Paleta",
+    "keysExplorer": "F1 Ayuda · Tab Panel · Enter Abrir · F3 Ver · F4 Editar · F5 Copiar · F6 Renombrar · F7 Carpeta · F8 Borrar · F9 Menú · F10 Salir · Ctrl+K Paleta",
+    "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda · Ctrl+K Paleta"
   },
   "folders": {
     "toggle": "Añadir o quitar marcador de carpeta",
@@ -330,6 +330,15 @@
     "unlocked": "El vault está desbloqueado.",
     "keys": "Enter desbloquear · Esc cancelar"
   },
+  "palette": {
+    "title": "Paleta de comandos",
+    "search": "Buscar",
+    "empty": "Sin resultados.",
+    "actions": "Acciones",
+    "commands": "Comandos",
+    "sites": "Sitios",
+    "keys": "↑↓ PgUp PgDn mover · Enter ejecutar · Esc cerrar"
+  },
   "help": {
     "mouseSelection": "Shift + arrastrar para seleccionar texto",
     "title": "Teclas",
@@ -338,7 +347,7 @@
     "sitesPanel": "Panel de sitios",
     "popups": "Ventanas",
     "help": "esta ayuda",
-    "commands": "línea de comandos: /config, /theme, /language…",
+    "commands": "abrir la línea de comandos",
     "sites": "mostrar u ocultar los sitios",
     "focus": "siguiente panel",
     "quit": "salir",
@@ -364,6 +373,8 @@
     "clear": "limpiar las marcas y luego el filtro",
     "mkdir": "carpeta nueva",
     "rename": "renombrar",
+    "view": "ver un archivo",
+    "copy": "copiar al otro panel",
     "edit": "editar un archivo en el editor externo",
     "contextMenu": "abrir el menú contextual",
     "copyPath": "copiar la ruta",

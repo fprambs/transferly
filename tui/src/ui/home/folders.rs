@@ -15,8 +15,10 @@ const RECENT_LIMIT: usize = 20;
 
 /// The list shown in the folder picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum List {
+pub(super) enum List {
+    /// The bookmarks of this account.
     Bookmarks,
+    /// The history of one explorer panel.
     Recent(Side),
 }
 
@@ -32,7 +34,7 @@ pub struct FolderPicker {
 
 impl FolderPicker {
     /// Opens a list at its first row.
-    fn new(list: List) -> Self {
+    pub(super) fn new(list: List) -> Self {
         Self {
             list,
             filter: Input::default(),
@@ -123,7 +125,7 @@ impl Home {
     }
 
     /// The list to show for a picker.
-    fn folder_list(&self, list: List) -> &[SavedFolder] {
+    pub(super) fn folder_list(&self, list: List) -> &[SavedFolder] {
         match list {
             List::Bookmarks => &self.folders.bookmarks,
             List::Recent(Side::Left) => &self.folders.local,
@@ -141,7 +143,7 @@ impl Home {
     }
 
     /// A saved folder's display label.
-    fn folder_label(folder: &SavedFolder, look: &Look) -> String {
+    pub(super) fn folder_label(folder: &SavedFolder, look: &Look) -> String {
         let name = match &folder.source {
             FolderSource::Local => look.messages.get("main.local"),
             FolderSource::Site { name, .. } => visible_name(name),
@@ -204,7 +206,12 @@ impl Home {
     }
 
     /// Opens a local path immediately or refreshes the remote site's workspace before opening it.
-    fn open_folder(&mut self, mut picker: FolderPicker, index: usize, look: &Look) -> Vec<Ask> {
+    pub(super) fn open_folder(
+        &mut self,
+        mut picker: FolderPicker,
+        index: usize,
+        look: &Look,
+    ) -> Vec<Ask> {
         let folder = self.folder_list(picker.list)[index].clone();
         match folder.source {
             FolderSource::Local => {

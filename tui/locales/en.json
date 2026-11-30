@@ -58,9 +58,9 @@
     "signedOut": "Signed out of {server}.",
     "notSignedOut": "Could not sign out: {reason}",
     "notSaved": "The settings could not be kept: {reason}",
-    "keysSites": "Enter open · w workspace · / commands · ? help · q quit",
-    "keysExplorer": "F1 Help · Tab Panel · Enter Open · F3 View · F4 Edit · F5 Copy · F6 Rename · F7 Folder · F8 Delete · F9 Menu · F10 Quit",
-    "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help"
+    "keysSites": "Enter open · w workspace · / commands · ? help · q quit · Ctrl+K Palette",
+    "keysExplorer": "F1 Help · Tab Panel · Enter Open · F3 View · F4 Edit · F5 Copy · F6 Rename · F7 Folder · F8 Delete · F9 Menu · F10 Quit · Ctrl+K Palette",
+    "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help · Ctrl+K Palette"
   },
   "folders": {
     "toggle": "Toggle folder bookmark",
@@ -330,6 +330,15 @@
     "unlocked": "The vault is unlocked.",
     "keys": "Enter unlock · Esc cancel"
   },
+  "palette": {
+    "title": "Command palette",
+    "search": "Search",
+    "empty": "No results.",
+    "actions": "Actions",
+    "commands": "Commands",
+    "sites": "Sites",
+    "keys": "↑↓ PgUp PgDn move · Enter run · Esc close"
+  },
   "help": {
     "mouseSelection": "Shift + drag to select text",
     "title": "Keys",
@@ -338,7 +347,7 @@
     "sitesPanel": "Sites panel",
     "popups": "Popups",
     "help": "this help",
-    "commands": "command line: /config, /theme, /language…",
+    "commands": "open the command line",
     "sites": "show or hide the sites",
     "focus": "next panel",
     "quit": "quit",
@@ -364,6 +373,8 @@
     "clear": "clear the marks, then the filter",
     "mkdir": "new folder",
     "rename": "rename",
+    "view": "view a file",
+    "copy": "copy to the other panel",
     "edit": "edit a file in the external editor",
     "contextMenu": "open the context menu",
     "copyPath": "copy the path",

@@ -176,6 +176,7 @@ impl Home {
                 }
                 Overlay::Commands { .. }
                 | Overlay::Folders(_)
+                | Overlay::Palette(_)
                 | Overlay::Choose { .. }
                 | Overlay::Settings { .. }
                 | Overlay::Help { .. } => self.key(action, look),
@@ -186,6 +187,7 @@ impl Home {
             |bounds, first, count| row(popup_inside(bounds, &look.palette), position, first, count);
         let action = match overlay {
             Overlay::Folders(picker) => return self.folder_click(area, position, picker, look),
+            Overlay::Palette(picker) => return self.palette_click(area, position, &picker, look),
             Overlay::Commands { input, .. } => {
                 let matches = Self::matches(&input);
                 let inside = popup_inside(commands_area(area, matches.len()), &look.palette);
