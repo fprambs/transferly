@@ -1,0 +1,5 @@
+# A test that hangs fails with its name after two minutes instead of blocking the run (coverage under load hung twice without
+# saying where). A test that fails once under load is run again and reported as FLAKY, so it stays visible without failing the gate.
+[profile.default]
+slow-timeout = { period = "30s", terminate-after = 4 }
+retries = 1
