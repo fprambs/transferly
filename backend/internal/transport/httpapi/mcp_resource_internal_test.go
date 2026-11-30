@@ -69,7 +69,7 @@ func TestMCPResourceBoundary(t *testing.T) {
 		{"unknown token", []string{"Bearer unknown"}, 401},
 		{"different client", []string{"Bearer foreign"}, 401},
 		{"store offline", []string{"Bearer offline"}, 503},
-		{"active", []string{"bearer active"}, 501},
+		{"active", []string{"bearer active"}, 415},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, mcpResourcePath+"?access_token=active", nil)
