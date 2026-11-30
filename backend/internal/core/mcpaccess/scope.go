@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -15,6 +16,14 @@ import (
 
 // ErrUnavailable represents a target the caller cannot discover or use.
 var ErrUnavailable = errors.New("MCP target unavailable")
+
+// Link identifies a saved approval without exposing its credentials.
+type Link struct {
+	// ID identifies the saved approval.
+	ID uuid.UUID
+	// CreatedAt records when the approval was created.
+	CreatedAt time.Time
+}
 
 // Target identifies a saved site within its workspace.
 type Target struct {

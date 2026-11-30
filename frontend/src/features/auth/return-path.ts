@@ -14,8 +14,8 @@ export function returnPath(value: string | undefined): string | undefined {
   return url.origin === probeOrigin ? url.pathname + url.search + url.hash : undefined
 }
 
-/** Identifies the server-rendered MCP consent route, which needs a full document navigation. */
+/** Identifies the server-rendered MCP pages, which need a full document navigation. */
 export function isServerAuthReturn(path: string): boolean {
   const [route] = path.split(/[?#]/, 1)
-  return route === '/oauth/mcp/authorize' || route === '/oauth/mcp/unlock'
+  return route === '/oauth/mcp/authorize' || route === '/oauth/mcp/unlock' || route === '/oauth/mcp/links'
 }

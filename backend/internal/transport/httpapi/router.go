@@ -203,6 +203,7 @@ func NewRouter(d Deps) http.Handler {
 		r.Post(mcpAuthorizePath, mcpConsentSubmit(d))
 		if d.MCPScopes != nil && d.MCPLifetime != nil {
 			unlock := mcpUnlockBrowser(d)
+			r.Get(mcpLinksPath, mcpLinksBrowser(d))
 			r.Get(mcpUnlockPath, unlock)
 			r.Post(mcpUnlockPath, unlock)
 		}
