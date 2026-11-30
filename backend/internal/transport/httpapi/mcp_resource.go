@@ -30,9 +30,15 @@ func mcpResourceMetadata(client mcpaccess.OAuthClient) http.HandlerFunc {
 
 // mcpResourceHandler checks the bearer token at the MCP transport boundary.
 func mcpResourceHandler(oauth *mcpaccess.OAuth) http.HandlerFunc {
-	metadata := strings.TrimSuffix(oauth.Client.Resource, mcpResourcePath) + mcpResourceMetadataPath
+	origin := strings.TrimSuffix(oauth.Client.Resource, mcpResourcePath)
+	metadata := origin + mcpResourceMetadataPath
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		origins := r.Header.Values("Origin")
+		if len(origins) > 1 || len(origins) == 1 && origins[0] != origin {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		token := mcpBearer(r.Header.Values("Authorization"))
 		_, err := oauth.VerifyAccess(r.Context(), token)
 		switch {
@@ -46,7 +52,7 @@ func mcpResourceHandler(oauth *mcpaccess.OAuth) http.HandlerFunc {
 		case err != nil:
 			w.WriteHeader(http.StatusServiceUnavailable)
 		default:
-			w.WriteHeader(http.StatusNotImplemented)
+			serveMCPMessage(w, r)
 		}
 	}
 }

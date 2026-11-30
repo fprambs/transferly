@@ -19,7 +19,7 @@ func mcpAwareAuthentication(d Deps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		session := authenticate(d.Auth, d.Vault, d.Logger)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if d.MCPOAuth != nil && d.Limits.MCPToken != nil && r.Method == http.MethodPost && (r.URL.Path == mcpTokenPath || r.URL.Path == mcpResourcePath) {
+			if d.MCPOAuth != nil && d.Limits.MCPToken != nil && (r.URL.Path == mcpResourcePath || r.Method == http.MethodPost && r.URL.Path == mcpTokenPath) {
 				next.ServeHTTP(w, r)
 				return
 			}

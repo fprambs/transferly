@@ -190,7 +190,9 @@ func NewRouter(d Deps) http.Handler {
 	r.Get(googleauth.CallbackPath, googleCallback(d.Google))
 	if d.MCPOAuth != nil && d.Limits.MCPToken != nil {
 		r.Post(mcpTokenPath, mcpTokenHandler(d.MCPOAuth, d.Limits.MCPToken))
-		r.Post(mcpResourcePath, mcpResourceHandler(d.MCPOAuth))
+		resource := mcpResourceHandler(d.MCPOAuth)
+		r.Post(mcpResourcePath, resource)
+		r.Get(mcpResourcePath, resource)
 		r.Get(mcpResourceMetadataPath, mcpResourceMetadata(d.MCPOAuth.Client))
 		r.Get(mcpIssuerMetadataPath, mcpIssuerMetadata(d.MCPOAuth.Client))
 		r.Get(mcpAuthorizePath, mcpConsentPage(d))
