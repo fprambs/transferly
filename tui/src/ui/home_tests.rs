@@ -24,7 +24,7 @@ use crate::config::{Colors, EnterOnFile, Settings};
 use crate::i18n::Language;
 
 /// Asserts that nothing was asked or done.
-fn nothing<T: PartialEq + std::fmt::Debug>(items: &[T], why: &str) {
+pub(super) fn nothing<T: PartialEq + std::fmt::Debug>(items: &[T], why: &str) {
     assert!(items.is_empty(), "{items:?}: {why}");
 }
 
@@ -1397,6 +1397,7 @@ fn changes_settings() {
             confirm_quit: false,
             check_updates: false,
             mouse: true,
+            notifications: true,
         }
     );
     assert_eq!(look.mode(), ColorMode::Terminal);
@@ -1415,6 +1416,11 @@ fn changes_settings() {
         home.key(key(KeyCode::Down), &mut look);
     }
     assert_eq!(look.settings, Settings::default());
+    home.key(key(KeyCode::Down), &mut look);
+    assert!(draw(&home, &look, 120, 30).contains("Notifications                 ‹ on"));
+    assert_eq!(home.key(key(KeyCode::Enter), &mut look), [Ask::Save]);
+    assert!(!look.settings.notifications);
+    assert!(draw(&home, &look, 120, 30).contains("Notifications                 ‹ off"));
     home.key(key(KeyCode::Esc), &mut look);
     assert!(home.overlay().is_none());
 }

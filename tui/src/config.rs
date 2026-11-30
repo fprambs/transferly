@@ -155,6 +155,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Whether the terminal captures mouse input.
     pub mouse: bool,
+    /// Whether transfer completions can send desktop notifications.
+    pub notifications: bool,
 }
 
 impl Default for Settings {
@@ -166,6 +168,7 @@ impl Default for Settings {
             confirm_quit: true,
             check_updates: true,
             mouse: true,
+            notifications: true,
         }
     }
 }
@@ -296,6 +299,7 @@ mod tests {
         config.settings.enter_on_file = EnterOnFile::Details;
         config.settings.colors = Colors::Terminal;
         config.settings.mouse = false;
+        config.settings.notifications = false;
         config.save(&path).expect("save");
         assert_eq!(Config::load(&path).expect("load"), config);
         assert!(!path.with_extension("toml.tmp").exists());
@@ -303,6 +307,7 @@ mod tests {
         std::fs::write(&path, "[settings]\nhidden_files = true").expect("old config");
         let old = Config::load(&path).expect("old settings");
         assert!(old.settings.mouse);
+        assert!(old.settings.notifications);
         assert!(old.folders.is_empty());
         std::fs::write(&path, "profiles = 3").expect("write");
         assert!(matches!(Config::load(&path), Err(ConfigError::Invalid(_))));

@@ -296,6 +296,9 @@
     "enterOnFile": "Enter en un archivo",
     "hiddenFiles": "Archivos ocultos",
     "confirmQuit": "Preguntar antes de salir",
+    "notifications": "Notificaciones",
+    "on": "activadas",
+    "off": "desactivadas",
     "mouse": "Mouse",
     "checkUpdates": "Buscar actualizaciones",
     "account": "cuenta",
@@ -551,6 +554,16 @@
       "newer": "reemplazarlo si es más antiguo",
       "rename": "conservar ambos"
     }
+  },
+  "notifications": {
+    "uploaded": "Se subió {name}",
+    "downloaded": "Se descargó {name}",
+    "copied": "Se copió {name}",
+    "failure": "Falló {name}: {cause}",
+    "unknownFailure": "La transferencia falló.",
+    "oneDone": "{count} transferencia completada",
+    "manyDone": "{count} transferencias completadas",
+    "failedCount": "{count} con errores: {cause}"
   },
   "transfers": {
     "title": "Transferencias · {done} de {count}",

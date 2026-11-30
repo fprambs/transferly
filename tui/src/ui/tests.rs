@@ -519,6 +519,7 @@ pub(super) fn ports(
         tokens,
         open_browser: browser,
         copy: Arc::new(move |text: &str| copied.lock().expect("copied").push(text.to_owned())),
+        notify: Arc::new(|_, _| {}),
         mouse: Arc::new(|_| {}),
         edit: Arc::new(|_| Ok(())),
         listen_on: crate::login::LOOPBACK.to_owned(),

@@ -206,10 +206,6 @@ impl Home {
         outcome: Result<(), CallError>,
         look: &Look,
     ) -> Vec<Ask> {
-        let Err(error) = outcome else {
-            let asks = self.panel_mut(side).retry();
-            return self.panel_asks(side, asks, look);
-        };
         if let Some(mut row) = self
             .queue
             .rows()
@@ -217,16 +213,32 @@ impl Home {
             .find(|row| row.id == id && row.status.active())
             .cloned()
         {
-            row.status = if error.code.is_none() {
-                Status::Interrupted
-            } else {
-                Status::Failed
-            };
-            row.error_code.clone_from(&error.code);
+            match &outcome {
+                Ok(()) => {
+                    row.status = Status::Done;
+                    row.bytes_done = row.total_bytes.unwrap_or(row.bytes_done);
+                }
+                Err(error) => {
+                    row.status = if error.code.is_none() {
+                        Status::Interrupted
+                    } else {
+                        Status::Failed
+                    };
+                    row.error_code.clone_from(&error.code);
+                }
+            }
             self.queue.put(row);
         }
-        self.say(explain(&error, look), true);
-        Vec::new()
+        match outcome {
+            Ok(()) => {
+                let asks = self.panel_mut(side).retry();
+                self.panel_asks(side, asks, look)
+            }
+            Err(error) => {
+                self.say(explain(&error, look), true);
+                Vec::new()
+            }
+        }
     }
 
     /// Handles a key on the bottom panel: `[` and `]` switch tabs; on the queue the arrows move, `p` pauses or resumes, `x` and Delete
