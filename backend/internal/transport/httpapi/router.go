@@ -60,6 +60,8 @@ type Limits struct {
 	VaultAttempts ports.RateLimiter
 	// CLIToken limits the exchanges of codes of the terminal client, per client address.
 	CLIToken ports.RateLimiter
+	// MCPToken limits MCP token exchanges per client address.
+	MCPToken ports.RateLimiter
 }
 
 // CookieConfig describes the session cookie.
@@ -144,6 +146,8 @@ type Deps struct {
 	Vault *vault.Service
 	// MCPVault owns the resources of approved MCP unlocks.
 	MCPVault mcpaccess.VaultAccess
+	// MCPOAuth enables the MCP token endpoint when configured.
+	MCPOAuth *mcpaccess.OAuth
 	// Limits are the rate limiters of the unauthenticated endpoints.
 	Limits Limits
 	// InstanceKey signs the anti-CSRF tokens.
@@ -172,7 +176,7 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(originGuard(d.AllowedOrigins))
 	r.Use(clientInfo)
 	r.Use(limitBodies)
-	r.Use(authenticate(d.Auth, d.Vault, d.Logger))
+	r.Use(mcpAwareAuthentication(d))
 
 	r.NotFound(notFoundHandler(d.Web))
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
@@ -182,6 +186,9 @@ func NewRouter(d Deps) http.Handler {
 	r.Get(EventsPath, eventsHandler(d))
 	r.Get(TerminalPath, terminalHandler(d))
 	r.Get(googleauth.CallbackPath, googleCallback(d.Google))
+	if d.MCPOAuth != nil && d.Limits.MCPToken != nil {
+		r.Post(mcpTokenPath, mcpTokenHandler(d.MCPOAuth, d.Limits.MCPToken))
+	}
 
 	spec, _ := GetSpec()
 	strict := NewStrictHandlerWithOptions(newServer(d), []StrictMiddlewareFunc{requireSession(d.InstanceKey, protectedOperations(spec))}, StrictHTTPServerOptions{

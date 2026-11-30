@@ -372,3 +372,16 @@ func TestLoad_Google(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPOAuthRequiresHTTPS verifies that configured MCP credentials use a secure public origin.
+func TestMCPOAuthRequiresHTTPS(t *testing.T) {
+	values := map[string]string{"TRANSFERLY_DATABASE_URL": "postgres://x", "TRANSFERLY_MCP_CLIENT_ID": "claude"}
+	if _, err := config.Load(env(values)); err == nil || !strings.Contains(err.Error(), "TRANSFERLY_MCP_CLIENT_ID requires an HTTPS") {
+		t.Fatalf("MCP HTTP configuration error = %v", err)
+	}
+	values["TRANSFERLY_BASE_URL"] = "https://files.example.invalid"
+	cfg, err := config.Load(env(values))
+	if err != nil || cfg.MCPClientID != "claude" {
+		t.Fatalf("MCP HTTPS configuration = %q, %v", cfg.MCPClientID, err)
+	}
+}

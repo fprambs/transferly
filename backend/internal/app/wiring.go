@@ -139,6 +139,13 @@ func newWiring(cfg config.Config, logger *slog.Logger, store *postgres.Store, in
 	pool := connections.New(connector, system, connections.Config{OnChange: connections.PublishTo(hub)})
 
 	mcpWindows := mcpaccess.NewUnlocks(system, 0, 0)
+	var mcpOAuth *mcpaccess.OAuth
+	if cfg.MCPClientID != "" {
+		mcpOAuth = &mcpaccess.OAuth{
+			Client: mcpaccess.OAuthClient{ID: cfg.MCPClientID, Resource: cfg.BaseURL + "/mcp"},
+			Store:  store, Clock: system,
+		}
+	}
 	return wiring{
 		pool:    pool,
 		hub:     hub,
@@ -150,6 +157,7 @@ func newWiring(cfg config.Config, logger *slog.Logger, store *postgres.Store, in
 			Auth:          authService,
 			Workspaces:    workspaces,
 			Vault:         vaults,
+			MCPOAuth:      mcpOAuth,
 			MCPVault:      mcpaccess.VaultAccess{Windows: mcpWindows, Vault: vaults, Keys: keys, Pools: pool, Credentials: askedPasswords},
 			Keys:          keys,
 			Sites:         sites,
@@ -184,6 +192,7 @@ func newWiring(cfg config.Config, logger *slog.Logger, store *postgres.Store, in
 				Invitations:   ratelimit.New(system, invitationRule, maxTrackedClients),
 				MFA:           ratelimit.New(system, mfaRule, maxTrackedClients),
 				CLIToken:      ratelimit.New(system, cliTokenRule, maxTrackedClients),
+				MCPToken:      ratelimit.New(system, cliTokenRule, maxTrackedClients),
 			},
 			InstanceKey:    instanceKey,
 			Cookie:         httpapi.CookieConfig{Secure: cfg.CookieSecure(), MaxAge: cfg.SessionMax},
