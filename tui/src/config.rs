@@ -18,6 +18,11 @@ pub enum ConfigError {
     /// The address is not an http or https address of a server.
     #[error("{0} is not the address of a server, such as https://files.example.com")]
     InvalidServer(String),
+    /// The address uses plain http to a host outside this computer and private networks, where the session would travel in clear.
+    #[error(
+        "{0} would send the session unencrypted; use https (plain http only works on this computer or a private network)"
+    )]
+    InsecureServer(String),
     /// The file could not be read or written.
     #[error("the configuration file: {0}")]
     Io(#[from] io::Error),
@@ -262,7 +267,11 @@ pub fn default_dir() -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// The text is not the address of a server.
+/// The text is not the address of a server, or it is plain http to a host outside this computer and private networks.
+#[allow(
+    clippy::missing_panics_doc,
+    reason = "the host is checked before it is read"
+)]
 pub fn server_origin(input: &str) -> Result<Url, ConfigError> {
     let trimmed = input.trim();
     let candidate = if trimmed.contains("://") {
@@ -280,7 +289,27 @@ pub fn server_origin(input: &str) -> Result<Url, ConfigError> {
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() || !only_origin {
         return Err(invalid());
     }
+    if url.scheme() == "http" && !private_host(&url.host().expect("checked above")) {
+        return Err(ConfigError::InsecureServer(trimmed.to_owned()));
+    }
     Ok(url)
+}
+
+/// Tells whether a host is this computer or on a private network, where a server often has no certificate and plain http is
+/// accepted: loopback and private addresses, names without a dot and the suffixes reserved for local networks.
+fn private_host(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        url::Host::Ipv6(ip) => {
+            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
+        url::Host::Domain(name) => {
+            !name.contains('.')
+                || [".local", ".lan", ".internal", ".home.arpa", ".localhost"]
+                    .iter()
+                    .any(|suffix| name.ends_with(suffix))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +420,30 @@ mod tests {
                 .as_str(),
             "http://localhost:8080/"
         );
+        for private in [
+            "http://127.0.0.1:8080",
+            "http://192.168.1.20",
+            "http://10.0.0.5",
+            "http://169.254.1.1",
+            "http://[::1]:8080",
+            "http://[fd00::1]",
+            "http://[fe80::1]",
+            "http://nas",
+            "http://nas.local",
+            "http://files.home.arpa",
+        ] {
+            assert!(server_origin(private).is_ok(), "{private}");
+        }
+        for public in [
+            "http://files.example.com",
+            "http://8.8.8.8",
+            "http://[2001:db8::1]",
+        ] {
+            assert!(
+                matches!(server_origin(public), Err(ConfigError::InsecureServer(_))),
+                "{public}"
+            );
+        }
         for bad in [
             "",
             "ftp://files.example.com",

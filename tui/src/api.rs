@@ -20,6 +20,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the server may stay silent in the middle of an answer.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Tells whether a name from a listing is one plain element that cannot lead out of its folder once joined to a local path: a hostile
+/// site could name an entry `..`, `/etc/passwd` or `..\\x`, and a download would then write outside the folder the person chose.
+#[must_use]
+pub fn safe_name(name: &str) -> bool {
+    let windows_drive = cfg!(windows) && name.contains(':');
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0']) && !windows_drive
+}
+
 /// Why a call to the server failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -429,11 +437,13 @@ impl Api {
         site: &str,
         path: &str,
     ) -> Result<Vec<RemoteEntry>, ApiError> {
-        Self::send(
+        let mut entries: Vec<RemoteEntry> = Self::send(
             self.request(Method::GET, &Self::files(workspace, site, "files"))
                 .query(&[("path", path)]),
         )
-        .await
+        .await?;
+        entries.retain(|entry| safe_name(&entry.name));
+        Ok(entries)
     }
 
     /// The folder a connection to a site starts in.
@@ -1065,13 +1075,20 @@ mod tests {
     #[tokio::test]
     async fn works_with_files() {
         use wiremock::matchers::query_param;
+        let hostile = |name: &str, path: &str| serde_json::json!({"name": name, "path": path, "type": "file", "size": 1, "mode": "-rw-r--r--", "modifiedAt": "2026-01-01T00:00:00Z", "modifiedPrecision": "second"});
         let server = MockServer::start().await;
         let base = "/api/v1/workspaces/w/sites/s";
         let entry = serde_json::json!({"name": "a", "path": "/a", "type": "directory", "size": 0, "mode": "drwxr-xr-x", "modifiedAt": "2026-01-01T00:00:00Z", "modifiedPrecision": "second"});
         Mock::given(method("GET"))
             .and(path(format!("{base}/files")))
             .and(query_param("path", "/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([entry])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                entry,
+                hostile("..", "/"),
+                hostile("../../.bashrc", "/x"),
+                hostile("..\\..\\x", "/y"),
+                hostile("", "/z"),
+            ])))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -1106,7 +1123,9 @@ mod tests {
             .mount(&server)
             .await;
         let api = api(&server).with_token("t");
-        assert_eq!(api.list("w", "s", "/").await.expect("list")[0].name, "a");
+        let listed = api.list("w", "s", "/").await.expect("list");
+        assert_eq!(listed.len(), 1, "hostile names are left out");
+        assert_eq!(listed[0].name, "a");
         assert_eq!(api.home("w", "s").await.expect("home").path, "/home/ana");
         assert_eq!(api.mkdir("w", "s", "/a").await.expect("mkdir").path, "/a");
         assert_eq!(
