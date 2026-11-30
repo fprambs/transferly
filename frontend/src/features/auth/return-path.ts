@@ -16,5 +16,6 @@ export function returnPath(value: string | undefined): string | undefined {
 
 /** Identifies the server-rendered MCP consent route, which needs a full document navigation. */
 export function isServerAuthReturn(path: string): boolean {
-  return path.split(/[?#]/, 1)[0] === '/oauth/mcp/authorize'
+  const [route] = path.split(/[?#]/, 1)
+  return route === '/oauth/mcp/authorize' || route === '/oauth/mcp/unlock'
 }

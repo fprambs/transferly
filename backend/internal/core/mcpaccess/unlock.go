@@ -65,6 +65,18 @@ func (w *Window) ID() uuid.UUID { return w.id }
 // Context returns the cancellation signal for this generation.
 func (w *Window) Context() context.Context { return w.context }
 
+// Current returns the active generation without extending the idle deadline.
+func (u *Unlocks) Current(link uuid.UUID) *Window {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	window := u.windows[link]
+	if window != nil && window.expired(u.clock.Now()) {
+		u.remove(link)
+		return nil
+	}
+	return window
+}
+
 // Admit checks that the same generation is still active.
 // Only a successfully authorized file call may pass activity=true.
 func (u *Unlocks) Admit(link uuid.UUID, window *Window, activity bool) error {

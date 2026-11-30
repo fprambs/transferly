@@ -150,6 +150,10 @@ type Deps struct {
 	MCPOAuth *mcpaccess.OAuth
 	// MCPApprovals persists browser approvals.
 	MCPApprovals mcpaccess.ApprovalStore
+	// MCPScopes loads the saved allowlist for an approved link.
+	MCPScopes mcpScopeStore
+	// MCPLifetime cancels unlock generations when the server shuts down.
+	MCPLifetime context.Context
 	// Limits are the rate limiters of the unauthenticated endpoints.
 	Limits Limits
 	// InstanceKey signs the anti-CSRF tokens.
@@ -190,13 +194,18 @@ func NewRouter(d Deps) http.Handler {
 	r.Get(googleauth.CallbackPath, googleCallback(d.Google))
 	if d.MCPOAuth != nil && d.Limits.MCPToken != nil {
 		r.Post(mcpTokenPath, mcpTokenHandler(d.MCPOAuth, d.Limits.MCPToken))
-		resource := mcpResourceHandler(d.MCPOAuth)
+		resource := mcpResourceHandler(d)
 		r.Post(mcpResourcePath, resource)
 		r.Get(mcpResourcePath, resource)
 		r.Get(mcpResourceMetadataPath, mcpResourceMetadata(d.MCPOAuth.Client))
 		r.Get(mcpIssuerMetadataPath, mcpIssuerMetadata(d.MCPOAuth.Client))
 		r.Get(mcpAuthorizePath, mcpConsentPage(d))
 		r.Post(mcpAuthorizePath, mcpConsentSubmit(d))
+		if d.MCPScopes != nil && d.MCPLifetime != nil {
+			unlock := mcpUnlockBrowser(d)
+			r.Get(mcpUnlockPath, unlock)
+			r.Post(mcpUnlockPath, unlock)
+		}
 	}
 
 	spec, _ := GetSpec()

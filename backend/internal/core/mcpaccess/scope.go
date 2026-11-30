@@ -2,8 +2,11 @@
 package mcpaccess
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -37,6 +40,16 @@ func NewScope(userID uuid.UUID, targets []Target) Scope {
 		scope.targets[target] = struct{}{}
 	}
 	return scope
+}
+
+// Targets returns a sorted copy of the approved connection identifiers.
+func (s Scope) Targets() []Target {
+	return slices.SortedFunc(maps.Keys(s.targets), func(a, b Target) int {
+		if order := bytes.Compare(a.WorkspaceID[:], b.WorkspaceID[:]); order != 0 {
+			return order
+		}
+		return bytes.Compare(a.SiteID[:], b.SiteID[:])
+	})
 }
 
 // Authorize checks the approval snapshot before consulting current permissions.

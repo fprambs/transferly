@@ -66,6 +66,7 @@ func Serve(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.L
 	go runJanitor(janitorCtx, cfg.JanitorInterval, logger, wired.janitor)
 	go wired.pool.Run(janitorCtx, poolSweepEvery)
 
+	wired.deps.MCPLifetime = janitorCtx
 	srv := &http.Server{
 		Handler:           httpapi.NewRouter(wired.deps),
 		ReadHeaderTimeout: readHeaderTimeout,

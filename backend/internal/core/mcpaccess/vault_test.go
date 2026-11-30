@@ -18,7 +18,9 @@ type vaultFixture struct {
 }
 
 // Unlock provides the configured password check result.
-func (f *vaultFixture) Unlock(context.Context, uuid.UUID, string, string) error { return f.unlockError }
+func (f *vaultFixture) UnlockFor(context.Context, uuid.UUID, string, string, time.Duration) error {
+	return f.unlockError
+}
 
 // Refresh provides the configured workspace key result.
 func (f *vaultFixture) Refresh(context.Context, uuid.UUID, string) error { return f.refreshError }

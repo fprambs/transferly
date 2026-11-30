@@ -2,13 +2,14 @@ package mcpaccess
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 // Vault unlocks and clears credentials using the generation's private session identifier.
 type Vault interface {
-	Unlock(ctx context.Context, userID uuid.UUID, session, password string) error
+	UnlockFor(ctx context.Context, userID uuid.UUID, session, password string, ttl time.Duration) error
 	Lock(session string)
 }
 
@@ -46,7 +47,7 @@ type VaultAccess struct {
 func (a VaultAccess) Enable(ctx, lifetime context.Context, link, owner uuid.UUID, password string) (*Window, error) {
 	generation := uuid.New()
 	session := generation.String()
-	if err := a.Vault.Unlock(ctx, owner, session, password); err != nil {
+	if err := a.Vault.UnlockFor(ctx, owner, session, password, a.Windows.maximum); err != nil {
 		return nil, err
 	}
 	if err := a.Keys.Refresh(ctx, owner, session); err != nil {

@@ -25,6 +25,7 @@ describe('returnPath', () => {
 describe('isServerAuthReturn', () => {
   it('loads the MCP consent document directly', () => {
     expect(isServerAuthReturn('/oauth/mcp/authorize?state=abc')).toBe(true)
+    expect(isServerAuthReturn('/oauth/mcp/unlock?link=abc')).toBe(true)
     expect(isServerAuthReturn('/oauth/mcp/authorize/other')).toBe(false)
     expect(isServerAuthReturn('/cli/authorize?state=abc')).toBe(false)
   })

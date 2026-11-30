@@ -159,6 +159,7 @@ func newWiring(cfg config.Config, logger *slog.Logger, store *postgres.Store, in
 			Vault:         vaults,
 			MCPOAuth:      mcpOAuth,
 			MCPApprovals:  store,
+			MCPScopes:     store,
 			MCPVault:      mcpaccess.VaultAccess{Windows: mcpWindows, Vault: vaults, Keys: keys, Pools: pool, Credentials: askedPasswords},
 			Keys:          keys,
 			Sites:         sites,
