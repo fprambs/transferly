@@ -1,11 +1,13 @@
 //! The configuration of this computer: the servers signed in to and the settings that do not belong to the account
 //! (docs/design/terminal-client.md, Settings). It lives in `config.toml` in the configuration folder of the user.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
+use uuid::Uuid;
 
 /// Name of the configuration file in the configuration folder.
 pub const FILE_NAME: &str = "config.toml";
@@ -34,6 +36,94 @@ pub struct Config {
     pub profiles: Vec<Profile>,
     /// The settings of this computer.
     pub settings: Settings,
+    /// Bookmarks and recent folders keyed by server origin and account email.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: FolderAccounts,
+}
+
+/// Folder histories grouped by server origin, then by account email.
+pub type FolderAccounts = BTreeMap<String, BTreeMap<String, FolderHistory>>;
+
+/// The folders remembered for one account on one server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderHistory {
+    /// Bookmarked folders, newest first.
+    pub bookmarks: Vec<SavedFolder>,
+    /// Recently entered local folders, newest first.
+    pub local: Vec<SavedFolder>,
+    /// Recently entered remote folders across workspaces, newest first.
+    pub remote: Vec<SavedFolder>,
+}
+
+/// A remembered folder and the source it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFolder {
+    /// The disk or site containing the folder.
+    pub source: FolderSource,
+    /// The path on that disk or site.
+    pub path: String,
+}
+
+/// Where a remembered folder lives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum FolderSource {
+    /// The disk of this computer.
+    Local,
+    /// A site in an account workspace.
+    Site {
+        /// The workspace containing the site.
+        workspace: Uuid,
+        /// The site identifier.
+        site: Uuid,
+        /// The display name when the folder was remembered.
+        name: String,
+    },
+}
+
+impl SavedFolder {
+    /// Compares folder identities, ignoring a site's display name.
+    pub(crate) fn same_folder(&self, other: &Self) -> bool {
+        match (&self.source, &other.source) {
+            (FolderSource::Local, FolderSource::Local) => {
+                Path::new(&self.path) == Path::new(&other.path)
+            }
+            (
+                FolderSource::Site {
+                    workspace, site, ..
+                },
+                FolderSource::Site {
+                    workspace: other_workspace,
+                    site: other_site,
+                    ..
+                },
+            ) => {
+                workspace == other_workspace
+                    && site == other_site
+                    && self.path.starts_with('/') == other.path.starts_with('/')
+                    && remote_path_parts(&self.path) == remote_path_parts(&other.path)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Normalizes the slash-delimited components of a remote path on any host OS.
+fn remote_path_parts(path: &str) -> Vec<&str> {
+    let absolute = path.starts_with('/');
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            ".." if absolute => {}
+            _ => parts.push(part),
+        }
+    }
+    parts
 }
 
 /// A server signed in to from this computer.
@@ -211,7 +301,9 @@ mod tests {
         assert!(!path.with_extension("toml.tmp").exists());
 
         std::fs::write(&path, "[settings]\nhidden_files = true").expect("old config");
-        assert!(Config::load(&path).expect("old settings").settings.mouse);
+        let old = Config::load(&path).expect("old settings");
+        assert!(old.settings.mouse);
+        assert!(old.folders.is_empty());
         std::fs::write(&path, "profiles = 3").expect("write");
         assert!(matches!(Config::load(&path), Err(ConfigError::Invalid(_))));
         assert!(matches!(Config::load(dir.path()), Err(ConfigError::Io(_))));
@@ -223,6 +315,32 @@ mod tests {
             config.save(&dir.path().join("nested").join(FILE_NAME).join("x")),
             Err(ConfigError::Io(_))
         ));
+    }
+
+    /// Folder identity follows path syntax and source identifiers, including after a rename.
+    #[test]
+    fn compares_saved_folder_identities() {
+        let remote = |workspace, site, name: &str, path: &str| SavedFolder {
+            source: FolderSource::Site {
+                workspace: Uuid::from_u128(workspace),
+                site: Uuid::from_u128(site),
+                name: name.to_owned(),
+            },
+            path: path.to_owned(),
+        };
+        let local = |path: &str| SavedFolder {
+            source: FolderSource::Local,
+            path: path.to_owned(),
+        };
+        let saved = remote(1, 2, "Archive", "/projects");
+        assert!(saved.same_folder(&remote(1, 2, "Renamed", "/../projects//old/.././")));
+        assert!(!saved.same_folder(&remote(2, 2, "Archive", "/projects")));
+        assert!(!saved.same_folder(&remote(1, 3, "Archive", "/projects")));
+        assert!(!saved.same_folder(&remote(1, 2, "Archive", "/elsewhere")));
+        assert!(!saved.same_folder(&remote(1, 2, "Archive", "projects")));
+        assert!(!saved.same_folder(&local("/projects")));
+        assert!(local("/projects").same_folder(&local("/projects/")));
+        assert!(!local("/projects").same_folder(&local("/elsewhere")));
     }
 
     /// Signing in moves the server first, keeps one profile per server and makes it current.

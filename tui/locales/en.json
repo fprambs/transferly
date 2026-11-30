@@ -62,6 +62,21 @@
     "keysExplorer": "F1 Help · Tab Panel · Enter Open · F3 View · F4 Edit · F5 Copy · F6 Rename · F7 Folder · F8 Delete · F9 Menu · F10 Quit",
     "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help"
   },
+  "folders": {
+    "toggle": "Toggle folder bookmark",
+    "bookmarks": "Bookmarks",
+    "recent": "Recent folders",
+    "recentHelp": "Recent folders for this panel",
+    "bookmarkAdded": "Bookmark added",
+    "bookmarkRemoved": "Bookmark removed",
+    "noFolder": "Open a folder before bookmarking it",
+    "checking": "Checking site…",
+    "missing": "Site no longer exists. Press Delete to remove this entry.",
+    "unavailable": "Workspace unavailable. Press Delete to remove this entry.",
+    "filter": "Filter: ",
+    "empty": "No matching folders",
+    "keys": "↑↓ Select · Enter Open · Del Remove · Esc Close"
+  },
   "commands": {
     "import": "import SFTP sites from ~/.ssh/config",
     "sites": "browse and manage sites",

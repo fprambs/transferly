@@ -19,7 +19,7 @@ use super::look::Look;
 use super::mouse::MouseKind;
 use super::theme::{ColorMode, Palette};
 use super::widgets::{background, card, error_line, field, highlight};
-use crate::config::{self, Profile, Settings};
+use crate::config::{self, FolderAccounts, FolderHistory, Profile, Settings};
 use crate::i18n::{Language, Messages};
 use crate::login::{Answer, Pkce};
 
@@ -177,6 +177,8 @@ pub enum Effect {
     },
     /// Keep the settings of this computer.
     SaveSettings(Settings),
+    /// Writes one account's bookmarks and recent folders to this computer.
+    SaveFolders(String, String, FolderHistory),
     /// Change terminal mouse capture.
     Mouse(bool),
     /// Leave the interface.
@@ -246,6 +248,8 @@ pub struct Setup {
     pub settings: Settings,
     /// The servers signed in to before.
     pub profiles: Vec<Profile>,
+    /// The folders kept on this computer.
+    pub folders: FolderAccounts,
     /// The name of this computer.
     pub host: String,
     /// Whether a browser can open here.
@@ -259,6 +263,7 @@ pub struct App {
     screen: Screen,
     look: Look,
     profiles: Vec<Profile>,
+    folders: FolderAccounts,
     host: String,
     browser_possible: bool,
     server: Option<Url>,
@@ -290,6 +295,7 @@ impl App {
             screen,
             look: Look::new(setup.language, &setup.theme, setup.mode, setup.settings),
             profiles: setup.profiles,
+            folders: setup.folders,
             host: setup.host,
             browser_possible: setup.browser_possible,
             server: None,
@@ -319,9 +325,19 @@ impl App {
         };
         self.server = Some(url.clone());
         let session = Session { server: url, token };
-        let (home, asks) = Home::new(session.clone(), email, self.look.settings.hidden_files);
+        let (mut home, asks) = Home::new(session.clone(), email, self.look.settings.hidden_files);
+        home.folders = Self::account_folders(&self.folders, &session, email);
         self.screen = Screen::Main(Box::new(home));
         self.asks(&session, asks)
+    }
+
+    /// Selects the local history that belongs to this server and account.
+    fn account_folders(folders: &FolderAccounts, session: &Session, email: &str) -> FolderHistory {
+        folders
+            .get(&session.server.origin().ascii_serialization())
+            .and_then(|accounts| accounts.get(email))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// What the runtime must do for what the main screen asks.
@@ -345,6 +361,14 @@ impl App {
                 Ask::CopyPath(path) => effects.push(Effect::Copy(path)),
                 Ask::Mouse(enabled) => effects.push(Effect::Mouse(enabled)),
                 Ask::Save => effects.push(Effect::SaveSettings(self.look.settings.clone())),
+                Ask::SaveFolders(email, folders) => {
+                    let origin = session.server.origin().ascii_serialization();
+                    self.folders
+                        .entry(origin.clone())
+                        .or_default()
+                        .insert(email.clone(), folders.clone());
+                    effects.push(Effect::SaveFolders(origin, email, folders));
+                }
                 Ask::Logout => effects.push(Effect::Logout(session.clone())),
                 Ask::Leave(message) => {
                     self.back_to_server(message);
@@ -540,6 +564,11 @@ impl App {
             Event::Replied(reply) | Event::ListingReply { reply, .. } => match &mut self.screen {
                 Screen::Main(home) => {
                     let session = home.session().clone();
+                    if let Reply::Me(Ok(user)) | Reply::Preferences(Ok(user)) = &reply
+                        && home.email != user.email
+                    {
+                        home.folders = Self::account_folders(&self.folders, &session, &user.email);
+                    }
                     let asks = home.reply(reply, &mut self.look);
                     self.asks(&session, asks)
                 }
