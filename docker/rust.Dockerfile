@@ -29,3 +29,6 @@ RUN CARGO_HOME=/usr/local/cargo cargo install --locked cargo-nextest@${NEXTEST_V
 RUN mkdir -p /cache/cargo /cache/target /cache/home && chmod -R 0777 /cache
 
 WORKDIR /workspace/tui
+
+# Compose runs it as the user of the host; without one it still does not run as root.
+USER 1000:1000
