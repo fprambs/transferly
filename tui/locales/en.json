@@ -63,6 +63,7 @@
     "keysQueue": "p pause · x cancel · R resume · [ ] tabs · ? help"
   },
   "commands": {
+    "import": "import SFTP sites from ~/.ssh/config",
     "sites": "browse and manage sites",
     "title": "Commands",
     "hint": "↑↓ choose · Tab complete · Enter run · Esc close",
@@ -79,6 +80,23 @@
     "quit": "close transferly-tui",
     "transfers": "the transfers, in front"
   },
+  "sshImport": {
+    "title": "Import ~/.ssh/config",
+    "count": "Import ~/.ssh/config ({count} hosts)",
+    "keys": "Space mark · a all · Enter import {count} · Esc cancel",
+    "alias": "Alias",
+    "key": "Key",
+    "jump": "Jump",
+    "status": "Status",
+    "existing": "Already added",
+    "password": "Password",
+    "empty": "No SSH hosts to import.",
+    "done": "Imported {count} sites",
+    "loading": "Reading SSH configuration…",
+    "working": "Creating sites…",
+    "noWorkspace": "Choose a workspace before importing.",
+    "error": "{alias}: {reason}"
+  },
   "siteView": {
     "title": "Sites",
     "name": "Name",
@@ -87,7 +105,7 @@
     "user": "User",
     "kind": "Kind",
     "search": "Search: {query}",
-    "keys": "Enter Open · N New · E Edit · D Delete · C Duplicate · M Move · / Search · Esc Back",
+    "keys": "Enter Open · N New · E Edit · D Delete · C Duplicate · M Move · I Import · / Search · Esc Back",
     "empty": "No sites match.",
     "new": "New site",
     "edit": "Edit site",
@@ -421,6 +439,8 @@
     "noMatches": "no matches"
   },
   "errors": {
+    "ssh_import_config": "Could not read the SSH configuration.",
+    "ssh_import_key": "Could not read the private key.",
     "editor_failed": "The editor could not open the file or exited with an error.",
     "preview_unreadable": "The workbook could not be read.",
     "invalid_path": "The name has an invalid character.",

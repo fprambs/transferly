@@ -517,7 +517,8 @@ Maquetas aprobadas el 2026-11-26 (pantallas `t7-*`); el encargo para implementar
 - [x] **Menú contextual del explorador**: clic derecho o F9 sobre una entrada, con acciones por teclado y mouse, copia de la ruta al portapapeles y acceso a los detalles.
 - [x] **Gestión de sitios desde la terminal, como termirs**: tabla con búsqueda en `S` y `/sites`, y acciones para abrir, crear, editar, borrar con confirmación, duplicar y mover sitios. Los formularios usan el esquema del conector y permiten probar la conexión, desbloquear la bóveda y confirmar claves del servidor. La API de sitios todavía no entrega la fecha del último uso. La autorización de nuevas cuentas de Google Drive se realiza en la web.
 - [ ] **Administrar colecciones desde la terminal**: crear y renombrar colecciones.
-- [ ] **Importar**: `~/.ssh/config` (Host, HostName, Port, User, IdentityFile, ProxyJump → salto) y el XML de FileZilla (el servidor ya lo importa, `fzimport`), con vista previa antes de crear
+- [x] **Importar SSH**: `I` y `/import` muestran los alias de `~/.ssh/config`, señalan los duplicados y crean los sitios SFTP seleccionados.
+- [ ] **Importar XML de FileZilla**: vista previa en la terminal (el servidor ya lo importa, `fzimport`).
 - [x] **Ventana de transferencias**: totales por bytes, barras gruesas y acciones sobre la fila seleccionada con teclado o mouse.
 - [ ] **Notificaciones de escritorio** para transferencias largas (desactivables)
 - [x] **Vista previa con F3**: abre archivos locales y remotos desde ambos paneles, con búsqueda de texto, tablas CSV/TSV y Excel/ODS por hoja, JSON formateado y un atajo a la web para imágenes y PDF. Lee hasta 4 MiB.

@@ -26,6 +26,8 @@ use crate::login::{self, Listener, Pkce};
 use crate::secrets::TokenStore;
 use transferly_client::models::CopyInput;
 
+mod ssh_import;
+
 /// The events of the terminal, or of a test, the loop reads.
 pub type Events<'a> = Pin<Box<dyn Stream<Item = Event> + 'a>>;
 
@@ -39,6 +41,8 @@ pub type Editor = dyn Fn(&Path) -> io::Result<()> + Send + Sync;
 pub struct Ports {
     /// The configuration file.
     pub config_path: PathBuf,
+    /// The local home directory used when importing SSH aliases.
+    pub ssh_home: Option<PathBuf>,
     /// Where tokens are kept.
     pub tokens: Arc<dyn TokenStore>,
     /// Opens an address in the browser and tells whether it did.
@@ -79,6 +83,7 @@ pub async fn run(
     draw: &mut dyn FnMut(&App) -> io::Result<()>,
 ) -> io::Result<()> {
     let (results, mut finished) = mpsc::channel(RESULTS);
+    let ssh_home = Arc::new(ports.ssh_home.clone());
     let mut listener: Option<JoinHandle<()>> = None;
     let mut stream: Option<JoinHandle<()>> = None;
     let mut moving: std::collections::HashMap<uuid::Uuid, JoinHandle<()>> =
@@ -173,6 +178,7 @@ pub async fn run(
                 }
                 Effect::Call(session, call) => {
                     let results = results.clone();
+                    let ssh_home = Arc::clone(&ssh_home);
                     let ticket = match &call {
                         Call::Files {
                             side,
@@ -182,7 +188,7 @@ pub async fn run(
                         _ => None,
                     };
                     tokio::spawn(async move {
-                        let reply = perform(&session, call).await;
+                        let reply = perform(&session, call, ssh_home.as_deref()).await;
                         let _ = results.send(reply_event(reply, ticket)).await;
                     });
                 }
@@ -417,7 +423,7 @@ async fn local_prefix(path: &str) -> Result<(Vec<u8>, bool), CallError> {
 
 /// Makes a call of the main screen in a session.
 #[allow(clippy::too_many_lines, reason = "one arm per call of the main screen")]
-async fn perform(session: &Session, call: Call) -> Reply {
+async fn perform(session: &Session, call: Call, ssh_home: Option<&Path>) -> Reply {
     let api = Api::new(session.server.clone()).with_token(&session.token);
     match call {
         Call::PrepareEdit(remote) => Reply::Edit(
@@ -443,6 +449,11 @@ async fn perform(session: &Session, call: Call) -> Reply {
             };
             Reply::Preview(request, outcome)
         }
+        Call::ScanSsh(request) => Reply::SshScanned(request, ssh_import::scan(ssh_home).await),
+        Call::ImportSite(workspace, candidate) => Reply::SiteImported(
+            workspace,
+            ssh_import::create(&api, workspace, *candidate).await,
+        ),
         Call::Connectors => Reply::Connectors(api.connectors().await.map_err(failure)),
         Call::Site(workspace, action) => Reply::Site(
             workspace,
@@ -1063,6 +1074,11 @@ mod tests {
     use super::*;
     use crate::secrets;
 
+    /// Makes a request without a home directory unless a test supplies one explicitly.
+    async fn perform(session: &Session, call: Call) -> Reply {
+        super::perform(session, call, None).await
+    }
+
     /// A user as the server describes it.
     fn user() -> serde_json::Value {
         serde_json::json!({"id": "01a20f66-e85c-71b3-9c42-2987ff8c4adb", "email": "ana@example.com", "role": "user", "locale": "en",
@@ -1256,6 +1272,134 @@ mod tests {
         ] {
             assert_eq!(perform(&session, call).await, reply);
         }
+    }
+
+    /// SSH import reads a temporary config and one level of includes before posting selected aliases.
+    #[tokio::test]
+    #[rustfmt::skip]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the test follows the same temporary configuration from scanning to API writes"
+    )]
+    async fn performs_ssh_import_calls() {
+        let directory = tempfile::tempdir().expect("temporary home");
+        let home = directory.path();
+        let ssh = home.join(".ssh");
+        let fragments = ssh.join("hosts");
+        std::fs::create_dir_all(&fragments).expect("SSH folder");
+        let write =
+            |file: &Path, contents: &str| std::fs::write(file, contents).expect("SSH fixture");
+        write(&ssh.join("key"), "synthetic private key");
+        write(
+            &ssh.join("config"),
+            r"
+            Include hosts/p*middle*.conf nonexistent/*.conf missing-*/*.conf
+            Host password
+                User bob
+            Include ~/ .never
+        ",
+        );
+        write(
+            &fragments.join("p2-middle.conf"),
+            r"
+            Include absent.conf
+            Match all
+                User ignored
+            Host bastion
+                HostName jump.example
+                User jumper
+        ",
+        );
+        write(
+            &fragments.join("p1-middle.conf"),
+            r"
+            Host keyed
+                User alice
+                IdentityFile ~/.ssh/key
+                ProxyJump jumper@bastion:2222,ignored
+        ",
+        );
+        write(&fragments.join(".p-middle.conf"), "Host hidden");
+        write(&fragments.join("p-other.conf"), "Host wrong-middle");
+        write(&fragments.join("p-middle.txt"), "Host wrong-suffix");
+
+        let server = MockServer::start().await;
+        let workspace = uuid::Uuid::from_u128(1);
+        Mock::given(method("POST"))
+            .and(path(format!("/api/v1/workspaces/{workspace}/sites")))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let session = Session {
+            server: Url::parse(&server.uri()).expect("url"),
+            token: "t".to_owned(),
+        };
+        for outcome in [
+            perform(&session, Call::ScanSsh(1)).await,
+            super::perform(&session, Call::ScanSsh(1), Some(home)).await,
+        ] {
+            assert!(matches!(outcome, Reply::SshScanned(1, Err(error))
+                if error.code.as_deref() == Some("ssh_import_config")));
+        }
+        write(
+            &ssh.join("config"),
+            r"
+            Include hosts/p*middle*.conf nonexistent/*.conf missing-*/*.conf
+            Match all
+                Include absent.conf
+            Host password
+                User bob
+        ",
+        );
+        let Reply::SshScanned(2, Ok(rows)) = super::perform(&session, Call::ScanSsh(2), Some(home)).await else { panic!("a scan reply with candidates") };
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.alias.as_str())
+                .collect::<Vec<_>>(),
+            ["keyed", "bastion", "password"],
+        );
+        for candidate in [rows[0].clone(), rows[2].clone()] {
+            assert_eq!(
+                perform(&session, Call::ImportSite(workspace, Box::new(candidate))).await,
+                Reply::SiteImported(workspace, Ok(())),
+            );
+        }
+        let mut missing = rows[0].clone();
+        missing.identity = Some(ssh.join("missing"));
+        assert!(matches!(
+            perform(&session, Call::ImportSite(workspace, Box::new(missing))).await,
+            Reply::SiteImported(_, Err(error)) if error.code.as_deref() == Some("ssh_import_key")
+        ));
+        let requests = server.received_requests().await.expect("recorded requests");
+        let keyed: serde_json::Value = requests[0].body_json().expect("key site input");
+        assert_eq!(keyed["name"], "keyed");
+        assert_eq!(keyed["connector"], "sftp");
+        assert_eq!(
+            keyed["config"],
+            serde_json::json!({
+                "host": "keyed", "port": "22", "username": "alice", "auth": "key",
+                "jump_host": "jump.example", "jump_port": "2222", "jump_username": "jumper",
+                "jump_auth": "password",
+            })
+        );
+        assert_eq!(
+            keyed["secrets"],
+            serde_json::json!({"private_key": "synthetic private key"})
+        );
+        let password: serde_json::Value = requests[1].body_json().expect("password site input");
+        assert_eq!(password["name"], "password");
+        assert_eq!(password["config"]["auth"], "password");
+        assert!(password.get("secrets").is_none());
+
+        write(
+            &ssh.join("config"),
+            &format!("Include {}/*.conf", "long".repeat(1100)),
+        );
+        assert!(matches!(
+            super::perform(&session, Call::ScanSsh(3), Some(home)).await,
+            Reply::SshScanned(3, Err(error)) if error.code.as_deref() == Some("ssh_import_config")
+        ));
     }
 
     /// Signing out forgets the token even when the server already ended the session, keeps another current server, and reports a

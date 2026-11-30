@@ -63,6 +63,7 @@
     "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda"
   },
   "commands": {
+    "import": "importar sitios SFTP desde ~/.ssh/config",
     "sites": "ver y administrar sitios",
     "title": "Comandos",
     "hint": "↑↓ elegir · Tab completar · Enter ejecutar · Esc cerrar",
@@ -79,6 +80,23 @@
     "quit": "cerrar transferly-tui",
     "transfers": "las transferencias, al frente"
   },
+  "sshImport": {
+    "title": "Importar ~/.ssh/config",
+    "count": "Importar ~/.ssh/config ({count} hosts)",
+    "keys": "Espacio marcar · a todos · Enter importar {count} · Esc cancelar",
+    "alias": "Alias",
+    "key": "Clave",
+    "jump": "Salto",
+    "status": "Estado",
+    "existing": "Ya agregado",
+    "password": "Contraseña",
+    "empty": "No hay hosts SSH para importar.",
+    "done": "Sitios importados: {count}",
+    "loading": "Leyendo la configuración SSH…",
+    "working": "Creando sitios…",
+    "noWorkspace": "Elige un espacio de trabajo antes de importar.",
+    "error": "{alias}: {reason}"
+  },
   "siteView": {
     "title": "Sitios",
     "name": "Nombre",
@@ -87,7 +105,7 @@
     "user": "Usuario",
     "kind": "Tipo",
     "search": "Buscar: {query}",
-    "keys": "Enter Abrir · N Nuevo · E Editar · D Borrar · C Duplicar · M Mover · / Buscar · Esc Volver",
+    "keys": "Enter Abrir · N Nuevo · E Editar · D Borrar · C Duplicar · M Mover · I Importar · / Buscar · Esc Volver",
     "empty": "No hay sitios que coincidan.",
     "new": "Nuevo sitio",
     "edit": "Editar sitio",
@@ -421,6 +439,8 @@
     "noMatches": "sin coincidencias"
   },
   "errors": {
+    "ssh_import_config": "No se pudo leer la configuración SSH.",
+    "ssh_import_key": "No se pudo leer la clave privada.",
     "editor_failed": "El editor no pudo abrir el archivo o terminó con un error.",
     "preview_unreadable": "No se pudo leer el libro.",
     "invalid_path": "El nombre tiene un carácter inválido.",
