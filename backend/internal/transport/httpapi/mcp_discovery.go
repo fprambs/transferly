@@ -33,37 +33,25 @@ func mcpIssuerMetadata(client mcpaccess.OAuthClient) http.HandlerFunc {
 	}
 }
 
-// mcpAuthorizeEntry validates the browser request before handing it to consent.
-func mcpAuthorizeEntry(client mcpaccess.OAuthClient) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		if err := validateMCPAuthorizeQuery(client, r.URL.RawQuery); err != nil {
-			writeMCPTokenError(w, http.StatusBadRequest, "invalid_request")
-			return
-		}
-		w.WriteHeader(http.StatusNotImplemented)
-	}
-}
-
-// validateMCPAuthorizeQuery parses unique parameters and checks the preregistered authorization binding.
-func validateMCPAuthorizeQuery(client mcpaccess.OAuthClient, query string) error {
+// parseMCPAuthorizeQuery parses unique parameters and checks the preregistered authorization binding.
+func parseMCPAuthorizeQuery(client mcpaccess.OAuthClient, query string) (mcpaccess.AuthorizationRequest, error) {
 	if len(query) > 8<<10 {
-		return mcpaccess.ErrInvalidAuthorization
+		return mcpaccess.AuthorizationRequest{}, mcpaccess.ErrInvalidAuthorization
 	}
 	values, err := url.ParseQuery(query)
 	if err != nil {
-		return mcpaccess.ErrInvalidAuthorization
+		return mcpaccess.AuthorizationRequest{}, mcpaccess.ErrInvalidAuthorization
 	}
 	for _, entries := range values {
 		if len(entries) != 1 {
-			return mcpaccess.ErrInvalidAuthorization
+			return mcpaccess.AuthorizationRequest{}, mcpaccess.ErrInvalidAuthorization
 		}
 	}
-	return client.Validate(mcpaccess.AuthorizationRequest{
+	request := mcpaccess.AuthorizationRequest{
 		ClientID: values.Get("client_id"), RedirectURI: values.Get("redirect_uri"),
 		Resource: values.Get("resource"), ResponseType: values.Get("response_type"),
 		Challenge: values.Get("code_challenge"), ChallengeMethod: values.Get("code_challenge_method"),
 		State: values.Get("state"),
-	})
+	}
+	return request, client.Validate(request)
 }

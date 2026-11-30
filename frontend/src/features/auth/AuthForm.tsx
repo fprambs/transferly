@@ -19,7 +19,7 @@ import { MfaStep } from '../security/MfaStep'
 import { needsSecondStep } from '../security/errors'
 
 import { errorKeyOf, type ErrorKey } from './errors'
-import { returnPath } from './return-path'
+import { isServerAuthReturn, returnPath } from './return-path'
 
 /** Which of the two account screens the form serves. */
 export type AuthMode = 'login' | 'setup'
@@ -76,6 +76,8 @@ export function AuthForm({ mode, onSecondStepChange }: AuthFormProps) {
     const back = returnPath(redirect)
     if (back === undefined) {
       await navigate({ to: '/' })
+    } else if (isServerAuthReturn(back)) {
+      await navigate({ href: back, reloadDocument: true })
     } else {
       router.history.push(back)
     }

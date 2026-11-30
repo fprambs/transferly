@@ -19,7 +19,7 @@ import { homePath } from '@/features/sites/start-path'
 import { AppShell } from '@/features/shell/AppShell'
 import { LegalPage } from '@/features/legal/LegalPage'
 import { AuthScreen } from '@/features/auth/AuthScreen'
-import { returnPath } from '@/features/auth/return-path'
+import { isServerAuthReturn, returnPath } from '@/features/auth/return-path'
 import { CliAuthorizePage, CliLinkPage } from '@/features/cli/CliAuthorizePage'
 import { cliAuthorizeSearch } from '@/features/cli/request'
 import type { Api } from '@/lib/api/use-api'
@@ -107,7 +107,7 @@ const siteRoute = createRoute({
 async function redirectHomeWhenSignedIn(context: RouterContext, back?: string): Promise<void> {
   const session = await context.queryClient.ensureQueryData(sessionQuery(context.api, context.transport))
   if (session !== null) {
-    throw back === undefined ? redirect({ to: '/' }) : redirect({ href: back })
+    throw back === undefined ? redirect({ to: '/' }) : redirect({ href: back, reloadDocument: isServerAuthReturn(back) })
   }
 }
 

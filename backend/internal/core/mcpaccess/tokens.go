@@ -66,6 +66,34 @@ func (o OAuth) VerifyAccess(ctx context.Context, token string) (AccessGrant, err
 	return grant, nil
 }
 
+// ApprovalStore atomically creates a scoped link and its initial authorization code.
+type ApprovalStore interface {
+	CreateMCPApproval(context.Context, uuid.UUID, uuid.UUID, []Target, AuthorizationRequest, Digest, time.Time) error
+}
+
+// ApproveTargets creates a link and code after checking each selected site's current browse permission.
+func (o OAuth) ApproveTargets(ctx context.Context, store ApprovalStore, user uuid.UUID, targets []Target, request AuthorizationRequest, check CheckBrowse) (string, error) {
+	if err := o.Client.Validate(request); err != nil {
+		return "", err
+	}
+	if len(targets) == 0 || len(targets) > 1000 {
+		return "", ErrUnavailable
+	}
+	scope := NewScope(user, targets)
+	approved := make([]Target, 0, len(scope.targets))
+	for target := range scope.targets {
+		if err := scope.Authorize(ctx, target, check); err != nil {
+			return "", err
+		}
+		approved = append(approved, target)
+	}
+	code := rand.Text()
+	if err := store.CreateMCPApproval(ctx, uuid.New(), user, approved, request, sha256.Sum256([]byte(code)), o.Clock.Now().Add(5*time.Minute)); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
 // Approve issues a one-time code for a link already approved by its owner.
 func (o OAuth) Approve(ctx context.Context, link uuid.UUID, request AuthorizationRequest) (string, error) {
 	if err := o.Client.Validate(request); err != nil {
