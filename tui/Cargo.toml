@@ -14,6 +14,10 @@ description = "Transferly from the terminal: browse your sites and move files be
 repository = "https://github.com/fprambs/transferly"
 publish = false
 
+# Built and published by dist (tui/dist-workspace.toml) although it is not published to crates.io.
+[package.metadata.dist]
+dist = true
+
 [dependencies]
 base64 = "0.23.1"
 calamine = { version = "0.38", default-features = false }
@@ -68,3 +72,8 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target."cfg(windows)".dependencies]
 windows-native-keyring-store = "1"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
