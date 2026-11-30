@@ -874,6 +874,8 @@ func TestManager_Admitter(t *testing.T) {
 //   - closing a key is told as closed at once, even while a connection is still borrowed, and releasing that one later
 //     tells nothing more
 //   - Open lists the sites of a workspace with connections open, for their user only
+//
+// Opening tells from the goroutine that dialed, so the test waits for each opening before the next step.
 func TestManager_OnChange(t *testing.T) {
 	var mu sync.Mutex
 	var told []connections.State
@@ -895,13 +897,17 @@ func TestManager_OnChange(t *testing.T) {
 		return out
 	}
 
+	waitFor := func(n int) {
+		deadline := time.Now().Add(5 * time.Second)
+		for len(states()) < n && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+
 	first := f.acquire(t)
 	first.Release(nil)
 	f.acquire(t).Release(nil)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(states()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waitFor(1)
 	if got := states(); !slices.Equal(got, []bool{true}) {
 		t.Fatalf("after opening and reusing = %v; want [true]", got)
 	}
@@ -918,6 +924,7 @@ func TestManager_OnChange(t *testing.T) {
 	}
 
 	borrowed := f.acquire(t)
+	waitFor(3)
 	f.m.CloseKey(f.key)
 	if got := states(); !slices.Equal(got, []bool{true, false, true, false}) {
 		t.Fatalf("after closing with a borrowed connection = %v", got)

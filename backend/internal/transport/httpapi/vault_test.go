@@ -179,7 +179,7 @@ func TestVault_Protection(t *testing.T) {
 //
 // Scenarios:
 //   - locking the vault closes the user's pooled connections
-//   - signing out closes them too
+//   - signing out of the browser closes them too; signing out of the terminal client leaves them to the browser
 //   - connections of other users are left alone
 func TestConnections_ClosedOnLockAndLogout(t *testing.T) {
 	t.Parallel()
@@ -214,6 +214,13 @@ func TestConnections_ClosedOnLockAndLogout(t *testing.T) {
 	}
 
 	mine = pooled(admin, cookie, csrf)
+	token := a.cliToken(cookie, csrf).Token
+	if r := a.do(request{method: http.MethodPost, path: "/api/v1/auth/logout", headers: bearer(token)}); r.Status != http.StatusNoContent {
+		t.Fatalf("logout of the terminal = %d", r.Status)
+	}
+	if _, total := pool.Stats(mine); total != 1 {
+		t.Error("signing out of the terminal closed the connections of the browser")
+	}
 	if r := a.do(request{method: http.MethodPost, path: "/api/v1/auth/logout", cookie: cookie, headers: map[string]string{"X-CSRF-Token": csrf}}); r.Status != http.StatusNoContent {
 		t.Fatalf("logout = %d", r.Status)
 	}

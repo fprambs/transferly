@@ -91,12 +91,16 @@ func (s *server) Login(ctx context.Context, request LoginRequestObject) (LoginRe
 	return Login200JSONResponse{Body: s.sessionInfo(principal), Headers: Login200ResponseHeaders{SetCookie: &cookie}}, nil
 }
 
-// Logout ends the current session and clears its cookie.
+// Logout ends the current session and clears its cookie. Signing out of the browser also closes the connections and quick
+// connections of the user; signing out of the terminal client leaves them to the browser that uses them, since they belong to the
+// user and not to one session, and they end when idle.
 func (s *server) Logout(ctx context.Context, _ LogoutRequestObject) (LogoutResponseObject, error) {
 	p, _ := principalFrom(ctx)
 	s.deps.Vault.Lock(vaultKey(p))
-	s.deps.Connections.CloseUser(p.User.ID)
-	s.deps.Quick.CloseUser(p.User.ID)
+	if !p.bearer {
+		s.deps.Connections.CloseUser(p.User.ID)
+		s.deps.Quick.CloseUser(p.User.ID)
+	}
 	s.closeCredentials(vaultKey(p))
 	s.deps.Events.CloseSession(vaultKey(p))
 	if err := s.deps.Auth.Logout(ctx, p.token); err != nil {

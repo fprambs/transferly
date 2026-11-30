@@ -15,13 +15,16 @@ x-vsftpd: &vsftpd
 
 services:
   postgres:
-    image: postgres:17-bookworm@sha256:40865bc877a289da75963d97d72b59633f639fc5af7a4e856bfa3714cae5b536
+    build:
+      context: ./docker
+      dockerfile: postgres.Dockerfile
+    image: transferly-postgres:17.12-bookworm-patched
     environment:
       POSTGRES_USER: transferly
       POSTGRES_PASSWORD: transferly
       POSTGRES_DB: transferly
     tmpfs:
-      - /var/lib/postgresql/data
+      - /var/lib/postgresql/data:uid=999,gid=999,mode=0700
     volumes:
       - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
@@ -218,3 +221,11 @@ services:
 
 volumes:
   cache:
+
+# A fixed subnet inside TRANSFERLY_ALLOWED_NETWORKS: once the 172.16.0.0/12 pool is used, Docker hands out 192.168.0.0/16 subnets,
+# which the server rightly blocks as private destinations, and every site of the test stack would be refused.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.100.0/24

@@ -2,7 +2,7 @@
 # Makes a release of Transferly: ./scripts/release.sh X.Y.Z[-prerelease] [--dry-run]
 #
 # On a clean main that matches origin/main, it takes the notes of the version from CHANGELOG.md, or writes them from the
-# Conventional Commits since the last tag when the changelog has no section for it, sets the version of the frontend,
+# Conventional Commits since the last tag when the changelog has no section for it, sets the version of the frontend and of the terminal client,
 # commits "chore(release): vX.Y.Z", tags it with an annotated tag and pushes both through scripts/push.sh, which runs the
 # full suites first. With --dry-run it only prints the notes. See docs/guides/releases.md.
 set -euo pipefail
@@ -105,8 +105,12 @@ if [ "$written" = true ]; then
   mv CHANGELOG.md.next CHANGELOG.md
 fi
 sed -i -E "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$version\"/" frontend/package.json
+# The terminal client carries the version of the server: its manifest and the entry of its lockfile.
+sed -i -E "0,/^version = \"[^\"]*\"/s//version = \"$version\"/" tui/Cargo.toml
+awk -v version="$version" 'found && /^version = / { print "version = \"" version "\""; found = 0; next } { found = ($0 == "name = \"transferly-tui\"") ; print }' tui/Cargo.lock >tui/Cargo.lock.next
+mv tui/Cargo.lock.next tui/Cargo.lock
 
-git add CHANGELOG.md frontend/package.json
+git add CHANGELOG.md frontend/package.json tui/Cargo.toml tui/Cargo.lock
 if ! git diff --cached --quiet; then
   git commit -q -m "chore(release): $tag"
 fi
