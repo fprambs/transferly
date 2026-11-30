@@ -3005,7 +3005,7 @@ mod interface {
     use crate::secrets::{self, TokenStore};
     use crate::ui::app::{App, Effect, Event, Kept, Screen, Setup};
     use crate::ui::runtime;
-    use crate::ui::tests::{draw_on, paced, ports};
+    use crate::ui::tests::{draw_keeping, gated, ports};
 
     /// How long an interface loop can wait for its inputs and background replies under load.
     const LOOP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -3587,33 +3587,45 @@ mod interface {
         config.save(&ports.config_path).expect("config");
 
         let mut events = vec![
-            (300, press(KeyCode::Char('/'))),
-            (0, Event::Paste("config".to_owned())),
-            (0, press(KeyCode::Enter)),
+            ("ana@example.com", press(KeyCode::Char('/'))),
+            ("", Event::Paste("config".to_owned())),
+            ("", press(KeyCode::Enter)),
         ];
-        events.extend((0..3).map(|_| (0, press(KeyCode::Down))));
-        events.push((0, press(KeyCode::Right)));
-        events.extend((0..5).map(|_| (0, press(KeyCode::Down))));
-        events.extend([(100, press(KeyCode::Right)), (0, press(KeyCode::Esc))]);
+        events.extend((0..3).map(|_| ("Mouse", press(KeyCode::Down))));
+        events.push(("", press(KeyCode::Right)));
+        events.extend((0..5).map(|_| ("", press(KeyCode::Down))));
+        events.extend([("", press(KeyCode::Right)), ("", press(KeyCode::Esc))]);
         events.extend([
-            (200, press(KeyCode::Char('/'))),
-            (0, Event::Paste("language es".to_owned())),
-            (0, press(KeyCode::Enter)),
+            ("", press(KeyCode::Char('/'))),
+            ("", Event::Paste("language es".to_owned())),
+            ("", press(KeyCode::Enter)),
         ]);
         events.extend([
-            (300, press(KeyCode::Char('/'))),
-            (0, Event::Paste("logout".to_owned())),
-            (0, press(KeyCode::Enter)),
+            ("comandos", press(KeyCode::Char('/'))),
+            ("", Event::Paste("logout".to_owned())),
+            ("", press(KeyCode::Enter)),
         ]);
-        events.push((500, press(KeyCode::Esc)));
+        events.push(("Dirección del servidor", press(KeyCode::Esc)));
         let mut app = App::new(kept(&server.uri()));
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("backend");
+        let screen = Arc::new(Mutex::new(String::new()));
+        let shown = Arc::clone(&screen);
         tokio::time::timeout(
             LOOP_TIMEOUT,
-            runtime::run(&mut app, &ports, paced(events), &mut draw_on(&mut terminal)),
+            runtime::run(
+                &mut app,
+                &ports,
+                gated(&screen, events),
+                &mut draw_keeping(&mut terminal, shown),
+            ),
         )
         .await
-        .expect("the loop ended")
+        .unwrap_or_else(|_| {
+            panic!(
+                "the loop ended; the screen was:\n{}",
+                screen.lock().expect("screen")
+            )
+        })
         .expect("drawing");
 
         assert_eq!(*capture.lock().expect("capture"), [false]);

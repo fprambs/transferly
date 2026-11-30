@@ -643,6 +643,46 @@ pub(super) fn paced(events: Vec<(u64, Event)>) -> runtime::Events<'static> {
     ))
 }
 
+/// Events that each wait until the last screen drawn shows a text, so a slow machine sees them in the same order as a fast one.
+pub(super) fn gated(
+    screen: &Arc<Mutex<String>>,
+    events: Vec<(&'static str, Event)>,
+) -> runtime::Events<'static> {
+    let screen = Arc::clone(screen);
+    Box::pin(futures::stream::unfold(
+        events.into_iter(),
+        move |mut events| {
+            let screen = Arc::clone(&screen);
+            async move {
+                let (text, event) = events.next()?;
+                while !screen.lock().expect("screen").contains(text) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Some((event, events))
+            }
+        },
+    ))
+}
+
+/// Draws on a terminal and keeps the text of what it drew, for [`gated`].
+pub(super) fn draw_keeping(
+    terminal: &mut Terminal<TestBackend>,
+    screen: Arc<Mutex<String>>,
+) -> impl FnMut(&App) -> std::io::Result<()> + '_ {
+    move |app: &App| {
+        terminal
+            .draw(|frame| app.render(frame))
+            .expect("a test backend");
+        let buffer = terminal.backend().buffer();
+        *screen.lock().expect("screen") = buffer
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        Ok(())
+    }
+}
+
 /// The other effects of the loop: an unreachable server, copying the address, a wait for the browser that runs out, and leaving the
 /// approval, which stops the listener.
 #[tokio::test]
