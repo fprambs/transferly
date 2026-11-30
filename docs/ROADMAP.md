@@ -520,7 +520,7 @@ Maquetas aprobadas el 2026-11-26 (pantallas `t7-*`); el encargo para implementar
 - [x] **Importar SSH**: `I` y `/import` muestran los alias de `~/.ssh/config`, señalan los duplicados y crean los sitios SFTP seleccionados.
 - [ ] **Importar XML de FileZilla**: vista previa en la terminal (el servidor ya lo importa, `fzimport`).
 - [x] **Ventana de transferencias**: totales por bytes, barras gruesas y acciones sobre la fila seleccionada con teclado o mouse.
-- [ ] **Notificaciones de escritorio** para transferencias largas (desactivables)
+- [x] **Notificaciones de escritorio** para transferencias de más de 10 s, agrupadas por finalización y desactivables en `/config`.
 - [x] **Vista previa con F3**: abre archivos locales y remotos desde ambos paneles, con búsqueda de texto, tablas CSV/TSV y Excel/ODS por hoja, JSON formateado y un atajo a la web para imágenes y PDF. Lee hasta 4 MiB.
   La búsqueda ignora mayúsculas en texto y tablas, recorre coincidencias con `n` y `N` y busca en otras hojas si hace falta. El código usa los colores del tema.
 - [x] **Editar archivos con F4**: abre archivos locales en el editor y sube los cambios remotos por la cola, con confirmación si cambió la copia del servidor.

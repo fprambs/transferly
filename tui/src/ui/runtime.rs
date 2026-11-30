@@ -41,6 +41,9 @@ const RESULTS: usize = 64;
 /// Runs an editor while it owns the terminal.
 pub type Editor = dyn Fn(&Path) -> io::Result<()> + Send + Sync;
 
+/// Writes a notification title and body to the terminal.
+pub type Notifier = dyn Fn(&str, &str) + Send + Sync;
+
 /// What the effects reach outside the interface.
 pub struct Ports {
     /// The configuration file.
@@ -53,6 +56,8 @@ pub struct Ports {
     pub open_browser: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// Copies text to the clipboard of the terminal.
     pub copy: Arc<dyn Fn(&str) + Send + Sync>,
+    /// Sends a desktop notification through the terminal.
+    pub notify: Arc<Notifier>,
     /// Changes whether the terminal captures mouse input.
     pub mouse: Arc<dyn Fn(bool) + Send + Sync>,
     /// Opens a file in the editor and waits for it to exit.
@@ -129,6 +134,7 @@ pub async fn run(
                     });
                 }
                 Effect::Copy(text) => (ports.copy)(&text),
+                Effect::Notify(body) => (ports.notify)("Transferly", &body),
                 Effect::Mouse(enabled) => (ports.mouse)(enabled),
                 Effect::Shorten {
                     server,
@@ -303,7 +309,7 @@ pub async fn run(
             Some(event) = finished.recv() => event,
             _ = clock.tick() => Event::Tick,
         };
-        effects = app.handle(event);
+        effects = app.handle_at(event, std::time::Instant::now());
     }
     stop(&mut stream);
     stop(&mut listener);

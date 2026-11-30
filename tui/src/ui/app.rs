@@ -17,6 +17,7 @@ use super::home::{Ask, CallError, Home, Reply, Session, Side, explain};
 use super::input::Input;
 use super::look::Look;
 use super::mouse::MouseKind;
+use super::notifications::Notifications;
 use super::theme::{ColorMode, Palette};
 use super::widgets::{background, card, error_line, field, highlight};
 use crate::config::{self, FolderAccounts, FolderHistory, Profile, Settings};
@@ -181,6 +182,8 @@ pub enum Effect {
     SaveFolders(String, String, FolderHistory),
     /// Change terminal mouse capture.
     Mouse(bool),
+    /// Send a desktop notification with this body.
+    Notify(String),
     /// Leave the interface.
     Quit,
 }
@@ -273,6 +276,7 @@ pub struct App {
     pending: Vec<Effect>,
     area: Cell<Rect>,
     click: Option<(Position, Instant)>,
+    notifications: Notifications,
 }
 
 impl App {
@@ -305,6 +309,7 @@ impl App {
             pending: Vec::new(),
             area: Cell::default(),
             click: None,
+            notifications: Notifications::new(),
         };
         if let Some(kept) = setup.signed_in {
             app.pending = app.enter(&kept.server, &kept.email, kept.token);
@@ -490,6 +495,32 @@ impl App {
                 .messages
                 .fill("exchange.notKept", &[("reason", reason)]),
         }
+    }
+
+    /// Handles an event at the runtime's clock time and emits any ready notification.
+    pub(super) fn handle_at(&mut self, event: Event, at: Instant) -> Vec<Effect> {
+        let local_result = match &event {
+            Event::Replied(reply) => Notifications::local_result(reply),
+            _ => None,
+        };
+        let mut effects = self.handle(event);
+        if let Screen::Main(home) = &self.screen
+            && self.look.settings.notifications
+        {
+            self.notifications.update(
+                at,
+                home.queue().rows(),
+                local_result.as_ref(),
+                &mut effects,
+                &self.look.messages,
+            );
+            if effects.contains(&Effect::Quit) {
+                self.notifications.flush(&mut effects, &self.look.messages);
+            }
+        } else {
+            self.notifications = Notifications::new();
+        }
+        effects
     }
 
     /// Changes the interface for an event and returns what the runtime must do.
@@ -1031,5 +1062,173 @@ impl App {
             notes.push(error_line(text, palette));
         }
         frame.render_widget(Paragraph::new(notes).wrap(Wrap { trim: true }), note);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::secrets;
+    use crate::ui::home_tests::nothing;
+    use crate::ui::runtime;
+    use crate::ui::tests::ports;
+    use crate::ui::transfers::{Direction, Job, Row, Status};
+
+    /// An event for a plain key press.
+    fn press(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    /// Opens the main screen with the given settings.
+    fn signed_in(settings: Settings) -> App {
+        App::new(Setup {
+            language: Language::English,
+            mode: ColorMode::TrueColor,
+            theme: super::super::DEFAULT_THEME.to_owned(),
+            settings,
+            profiles: Vec::new(),
+            folders: std::collections::BTreeMap::default(),
+            host: "host".to_owned(),
+            browser_possible: false,
+            signed_in: Some(Kept {
+                server: "https://files.example.com".to_owned(),
+                email: "ana@example.com".to_owned(),
+                token: "token".to_owned(),
+            }),
+        })
+    }
+
+    /// Starts a download from the transfer window without running the effect.
+    #[rustfmt::skip]
+    fn start_download(app: &mut App, at: Instant) -> uuid::Uuid {
+        let Screen::Main(home) = &mut app.screen else { panic!("signed-in screen") };
+        let id = uuid::Uuid::new_v4();
+        let mut row = Row::started(id, Direction::Download, "notes.zip", "site", Some(10));
+        row.status = Status::Interrupted;
+        let job = Job {
+            id,
+            direction: row.direction,
+            workspace: uuid::Uuid::nil(),
+            site: uuid::Uuid::nil(),
+            local: "/local".into(),
+            remote: "/remote".to_owned(),
+            mode: "create".to_owned(),
+            from: 0,
+            side: Side::Left,
+            folder: false,
+        };
+        home.queue_mut().start(row, Some(job));
+        home.queue_mut().cursor = 0;
+        app.handle_at(press(KeyCode::Char('T')), at);
+        assert!(matches!(
+            app.handle_at(press(KeyCode::Char('R')), at).as_slice(),
+            [Effect::Transfer(_, job, Side::Left)] if job.id == id
+        ));
+        app.handle_at(press(KeyCode::Esc), at);
+        id
+    }
+
+    /// Finishes a download with the same reply the runtime sends.
+    fn end_download(app: &mut App, id: uuid::Uuid, at: Instant) {
+        let effects = app.handle_at(
+            Event::Replied(Reply::TransferEnded {
+                id,
+                side: Side::Left,
+                outcome: Ok(()),
+            }),
+            at,
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Notify(_)))
+        );
+    }
+
+    /// Turns notifications off or on in the terminal settings and returns the saved value.
+    #[rustfmt::skip]
+    fn toggle_notifications(app: &mut App, at: Instant) -> bool {
+        app.handle_at(press(KeyCode::Char('/')), at);
+        app.handle_at(Event::Paste("config".to_owned()), at);
+        app.handle_at(press(KeyCode::Enter), at);
+        for _ in 0..9 {
+            app.handle_at(press(KeyCode::Down), at);
+        }
+        let effects = app.handle_at(press(KeyCode::Enter), at);
+        let [Effect::SaveSettings(settings)] = effects.as_slice() else { panic!("settings save: {effects:?}") };
+        app.handle_at(press(KeyCode::Esc), at);
+        settings.notifications
+    }
+
+    /// Disabling notifications drops a pending message and suppresses jobs finished while off.
+    #[tokio::test]
+    async fn sends_enabled_notifications_through_the_runtime_port() {
+        let dir = tempfile::tempdir().expect("configuration directory");
+        let tokens = Arc::from(secrets::open(
+            dir.path(),
+            Ok(keyring_core::mock::Store::new().expect("mock store")),
+        ));
+        let mut ports = ports(
+            dir.path(),
+            tokens,
+            Arc::new(|_| false),
+            Arc::new(Mutex::new(Vec::new())),
+        );
+        let mut app = signed_in(Settings::default());
+        drop(app.start());
+        let start = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let enabled = start_download(&mut app, at(0));
+        end_download(&mut app, enabled, at(11));
+        assert!(!toggle_notifications(&mut app, at(12)));
+        let disabled = start_download(&mut app, at(13));
+        end_download(&mut app, disabled, at(24));
+        nothing(&app.handle_at(Event::Tick, at(26)), "");
+        assert!(toggle_notifications(&mut app, at(27)));
+        let enabled = start_download(&mut app, at(28));
+        end_download(&mut app, enabled, at(39));
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        ports.notify = Arc::new(move |title, body| {
+            recorded
+                .lock()
+                .expect("notifications")
+                .push((title.to_owned(), body.to_owned()));
+        });
+        runtime::run(
+            &mut app,
+            &ports,
+            Box::pin(futures::stream::iter([Event::Tick])),
+            &mut |_| Ok(()),
+        )
+        .await
+        .expect("runtime");
+        assert_eq!(
+            *calls.lock().expect("notifications"),
+            [("Transferly".to_owned(), "notes.zip downloaded".to_owned())]
+        );
+    }
+
+    /// Quitting sends a completion that is still waiting in the grouping window.
+    #[test]
+    fn delivers_pending_notifications_on_exit() {
+        let mut app = signed_in(Settings {
+            confirm_quit: false,
+            ..Settings::default()
+        });
+        let start = Instant::now();
+        let id = start_download(&mut app, start);
+        let finished = start + Duration::from_secs(11);
+        end_download(&mut app, id, finished);
+        assert_eq!(
+            app.handle_at(press(KeyCode::Char('q')), finished),
+            [
+                Effect::Notify("notes.zip downloaded".to_owned()),
+                Effect::Quit
+            ]
+        );
     }
 }

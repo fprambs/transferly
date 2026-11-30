@@ -42,6 +42,36 @@ pub fn copy_to_clipboard(text: &str) {
     let _ = stdout.flush();
 }
 
+/// Sends a desktop notification using the terminal's OSC support.
+fn notify(title: &str, body: &str) {
+    use std::io::Write;
+
+    let sequence = notification_sequence(title, body, std::env::var_os("TMUX").is_some());
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(sequence.as_bytes());
+    let _ = stdout.flush();
+}
+
+/// Encodes both notification sequences and optionally wraps each for tmux passthrough.
+fn notification_sequence(title: &str, body: &str, tmux: bool) -> String {
+    let title: String = title
+        .chars()
+        .filter(|ch| !ch.is_control() && *ch != ';')
+        .collect();
+    let body: String = body.chars().filter(|ch| !ch.is_control()).collect();
+    let osc777 = format!("\x1b]777;notify;{title};{body}\x07");
+    let osc9 = format!("\x1b]9;{body}\x07");
+    if tmux {
+        format!(
+            "\x1bPtmux;{}\x1b\\\x1bPtmux;{}\x1b\\",
+            osc777.replace('\x1b', "\x1b\x1b"),
+            osc9.replace('\x1b', "\x1b\x1b")
+        )
+    } else {
+        osc777 + &osc9
+    }
+}
+
 /// Applies mouse capture to the terminal.
 fn mouse_capture(enabled: bool) -> std::io::Result<()> {
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
@@ -147,6 +177,7 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
         tokens,
         open_browser: Arc::new(open_browser),
         copy: Arc::new(copy_to_clipboard),
+        notify: Arc::new(notify),
         mouse: Arc::new({
             let mouse = mouse.clone();
             move |enabled| {
@@ -195,4 +226,27 @@ pub fn interface(dir: &std::path::Path) -> std::io::Result<()> {
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notification_sequence;
+
+    /// Both OSC formats remove control characters and use independent tmux passthrough frames.
+    #[test]
+    fn encodes_terminal_notifications() {
+        let title = "T\x1bransferly";
+        let body = "not\x07es.zip\n descargado\u{009c}";
+        assert_eq!(
+            notification_sequence(title, body, false),
+            "\x1b]777;notify;Transferly;notes.zip descargado\x07\x1b]9;notes.zip descargado\x07"
+        );
+        assert_eq!(
+            notification_sequence(title, body, true),
+            concat!(
+                "\x1bPtmux;\x1b\x1b]777;notify;Transferly;notes.zip descargado\x07\x1b\\",
+                "\x1bPtmux;\x1b\x1b]9;notes.zip descargado\x07\x1b\\"
+            )
+        );
+    }
 }

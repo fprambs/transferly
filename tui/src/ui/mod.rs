@@ -8,6 +8,7 @@ pub mod home;
 pub mod input;
 pub mod look;
 pub mod mouse;
+mod notifications;
 pub mod runtime;
 pub mod stream;
 pub mod theme;

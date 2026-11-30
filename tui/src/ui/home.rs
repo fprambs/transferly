@@ -62,7 +62,7 @@ pub const COMMANDS: [&str; 13] = [
 ];
 
 /// The rows of `/config`, in order.
-const SETTINGS: [&str; 9] = [
+const SETTINGS: [&str; 10] = [
     "language",
     "theme",
     "timezone",
@@ -72,6 +72,7 @@ const SETTINGS: [&str; 9] = [
     "confirmQuit",
     "checkUpdates",
     "mouse",
+    "notifications",
 ];
 
 /// The policies for what exists at the destination of a copy, as the API names them.
@@ -2145,6 +2146,7 @@ impl Home {
                 settings.mouse = !settings.mouse;
                 return vec![Ask::Mouse(settings.mouse), Ask::Save];
             }
+            "notifications" => settings.notifications = !settings.notifications,
             _ => settings.check_updates = !settings.check_updates,
         }
         vec![Ask::Save]
@@ -2582,6 +2584,11 @@ impl Home {
                 }),
                 "confirmQuit" => yes_no(settings.confirm_quit),
                 "mouse" => yes_no(settings.mouse),
+                "notifications" => m.get(if settings.notifications {
+                    "settings.on"
+                } else {
+                    "settings.off"
+                }),
                 _ => m.get(if settings.check_updates {
                     "settings.daily"
                 } else {
