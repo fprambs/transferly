@@ -23,8 +23,19 @@ type Tokens struct {
 	Refresh string
 }
 
+// AccessGrant identifies the user and link associated with a validated token.
+type AccessGrant struct {
+	// LinkID identifies the approved link whose scope applies.
+	LinkID uuid.UUID
+	// UserID identifies the owner of the link.
+	UserID uuid.UUID
+	// ClientID identifies the OAuth client the link belongs to.
+	ClientID string
+}
+
 // TokenStore persists digests and atomically exchanges or rotates credentials.
 type TokenStore interface {
+	FindMCPAccess(context.Context, string, Digest, time.Time) (AccessGrant, error)
 	SaveMCPCode(context.Context, uuid.UUID, AuthorizationRequest, Digest, time.Time) error
 	RedeemMCPCode(context.Context, CodeExchange, string, Digest, Digest, Digest, time.Time) error
 	RotateMCPPair(context.Context, OAuthClient, Digest, Digest, Digest, time.Time) error
@@ -38,6 +49,21 @@ type OAuth struct {
 	Store TokenStore
 	// Clock supplies grant deadlines and exchange times.
 	Clock ports.Clock
+}
+
+// VerifyAccess resolves an opaque token for the configured client and resource.
+func (o OAuth) VerifyAccess(ctx context.Context, token string) (AccessGrant, error) {
+	if token == "" || len(token) > 256 || o.Client.ID == "" || o.Client.Resource == "" {
+		return AccessGrant{}, ErrInvalidAuthorization
+	}
+	grant, err := o.Store.FindMCPAccess(ctx, o.Client.Resource, sha256.Sum256([]byte(token)), o.Clock.Now())
+	if err != nil {
+		return AccessGrant{}, err
+	}
+	if grant.ClientID != o.Client.ID {
+		return AccessGrant{}, ErrInvalidAuthorization
+	}
+	return grant, nil
 }
 
 // Approve issues a one-time code for a link already approved by its owner.

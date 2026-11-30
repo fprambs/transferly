@@ -14,6 +14,17 @@ import (
 
 var _ mcpaccess.TokenStore = (*Store)(nil)
 
+// FindMCPAccess implements [mcpaccess.TokenStore].
+func (s *Store) FindMCPAccess(ctx context.Context, resource string, hash mcpaccess.Digest, now time.Time) (mcpaccess.AccessGrant, error) {
+	row, err := s.queries.ActiveMCPAccessToken(ctx, db.ActiveMCPAccessTokenParams{
+		AccessHash: hash[:], Resource: resource, CheckedAt: now,
+	})
+	if err != nil {
+		return mcpaccess.AccessGrant{}, mcpGrantError(err)
+	}
+	return mcpaccess.AccessGrant{LinkID: row.LinkID, UserID: row.UserID, ClientID: row.ClientID}, nil
+}
+
 // SaveMCPCode implements [mcpaccess.TokenStore].
 func (s *Store) SaveMCPCode(ctx context.Context, link uuid.UUID, request mcpaccess.AuthorizationRequest, hash mcpaccess.Digest, expires time.Time) error {
 	return s.queries.InsertMCPAuthorizationCode(ctx, db.InsertMCPAuthorizationCodeParams{
