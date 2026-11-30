@@ -118,6 +118,15 @@ type McpLinkSite struct {
 	SiteID      uuid.UUID
 }
 
+type McpToken struct {
+	AccessHash       []byte
+	RefreshHash      []byte
+	LinkID           uuid.UUID
+	Resource         string
+	AccessExpiresAt  time.Time
+	RefreshExpiresAt time.Time
+}
+
 type Membership struct {
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
