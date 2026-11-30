@@ -16,7 +16,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::bars::Bar;
-use super::explorer::{Entry, Op, Panel, PanelAsk, Source};
+use super::explorer::{Entry, ListingTicket, Navigation, Op, Panel, PanelAsk, Source};
 use super::input::Input;
 use super::look::Look;
 use super::mouse::first_row;
@@ -574,6 +574,13 @@ enum Row {
     },
 }
 
+/// The shared browsing setting and the mirrored listing that can turn it off.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct BrowsingSync {
+    enabled: bool,
+    mirrored: Option<(Side, ListingTicket, Navigation)>,
+}
+
 /// The main screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
@@ -593,6 +600,7 @@ pub struct Home {
     vault: Option<VaultStatus>,
     left: Panel,
     right: Panel,
+    browsing_sync: BrowsingSync,
     last: Side,
     log: std::collections::VecDeque<LogLine>,
     log_shown: bool,
@@ -629,6 +637,7 @@ impl Home {
             vault: None,
             left: Panel::new(hidden),
             right: Panel::new(hidden),
+            browsing_sync: BrowsingSync::default(),
             last: Side::Right,
             log: std::collections::VecDeque::new(),
             log_shown: false,
@@ -864,11 +873,7 @@ impl Home {
                 side,
                 path,
                 outcome,
-            } => {
-                let (outcome, asks) = self.file_outcome(side, outcome, look);
-                self.panel_mut(side).listed(&path, outcome);
-                asks
-            }
+            } => self.listed(side, &path, outcome, look),
             Reply::Trusted { side, outcome } | Reply::Credentialed { side, outcome } => {
                 let (outcome, mut asks) = self.file_outcome(side, outcome, look);
                 let more = match outcome {
@@ -995,6 +1000,43 @@ impl Home {
                 Vec::new()
             }
         }
+    }
+
+    /// Applies a listing reply and turns sync off if its mirrored folder is missing.
+    fn listed(
+        &mut self,
+        side: Side,
+        path: &str,
+        outcome: Result<Vec<Entry>, CallError>,
+        look: &Look,
+    ) -> Vec<Ask> {
+        let panel = match side {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        };
+        let mirrored = self
+            .browsing_sync
+            .mirrored
+            .take_if(|(target, ticket, _)| *target == side && panel.accepts_listing(path, ticket));
+        if let Some((_, _, navigation)) = mirrored
+            && outcome
+                .as_ref()
+                .is_err_and(|error| error.code.as_deref() == Some("not_found"))
+        {
+            self.browsing_sync.enabled = false;
+            let name = match &navigation {
+                Navigation::Up => "..",
+                Navigation::Enter(name) => name,
+            };
+            self.say(
+                look.messages
+                    .fill("explorer.syncMissing", &[("name", name)]),
+                true,
+            );
+        }
+        let (outcome, asks) = self.file_outcome(side, outcome, look);
+        self.panel_mut(side).listed(path, outcome);
+        asks
     }
 
     /// The outcome of a call on the files of a panel, with its failure in words: an ended session goes back to signing in, and a locked
@@ -1170,6 +1212,24 @@ impl Home {
         if self.site_view.is_some() {
             return self.site_view_key(key, look);
         }
+        if key.code == KeyCode::Char('y')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && self
+                .focused_side()
+                .is_some_and(|side| !self.panel(side).captures())
+        {
+            self.browsing_sync.enabled = !self.browsing_sync.enabled;
+            self.browsing_sync.mirrored = None;
+            self.say(
+                look.messages.get(if self.browsing_sync.enabled {
+                    "explorer.syncEnabled"
+                } else {
+                    "explorer.syncDisabled"
+                }),
+                false,
+            );
+            return Vec::new();
+        }
         if let Some(side) = self.focused_listing()
             && !matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
         {
@@ -1293,7 +1353,22 @@ impl Home {
             return self.choose(Choice::Site, look);
         }
         let asks = self.panel_mut(side).key(key);
-        self.panel_asks(side, asks, look)
+        let mut out = self.panel_asks(side, asks, look);
+        let target = transfers::other(side);
+        if self.browsing_sync.enabled
+            && !self.panel(target).path().is_empty()
+            && let Some(navigation) = self.panel(side).navigation().cloned()
+        {
+            let asks = self.panel_mut(target).mirror(&navigation);
+            if !asks.is_empty() {
+                self.browsing_sync.mirrored = self
+                    .panel(target)
+                    .listing_ticket()
+                    .map(|ticket| (target, ticket, navigation));
+                out.extend(self.panel_asks(target, asks, look));
+            }
+        }
+        out
     }
 
     /// Enter on a file: asks to copy it to the other panel, or shows its details, as the settings say.
@@ -2023,12 +2098,24 @@ impl Home {
                 self.render_sites(frame, sites, look, spinner);
             }
             if !left.is_empty() {
-                self.left
-                    .render(frame, left, look, self.focus == Focus::Left, &zone);
+                self.left.render(
+                    frame,
+                    left,
+                    look,
+                    self.focus == Focus::Left,
+                    &zone,
+                    self.browsing_sync.enabled,
+                );
             }
             if !right.is_empty() {
-                self.right
-                    .render(frame, right, look, self.focus == Focus::Right, &zone);
+                self.right.render(
+                    frame,
+                    right,
+                    look,
+                    self.focus == Focus::Right,
+                    &zone,
+                    self.browsing_sync.enabled,
+                );
             }
             if !log_area.is_empty() {
                 self.render_bottom(frame, log_area, look, &zone);
@@ -2541,6 +2628,7 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
             ("s  S", "help.sort"),
             ("r", "help.refresh"),
             ("Ctrl+G", "help.goto"),
+            ("Ctrl+Y", "help.sync"),
             ("o", "help.chooseSite"),
             ("Ctrl+D", "help.disconnect"),
         ],

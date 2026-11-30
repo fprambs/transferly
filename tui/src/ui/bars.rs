@@ -1,6 +1,6 @@
 //! Styled controls with shared rendering and mouse hit testing.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
@@ -11,19 +11,24 @@ use super::look::Look;
 /// A row of controls whose text and hit targets use the same terminal cell widths.
 #[derive(Default)]
 pub(super) struct Bar {
-    items: Vec<(Option<KeyCode>, Line<'static>)>,
+    items: Vec<(Option<KeyEvent>, Line<'static>)>,
 }
 
 impl Bar {
     /// Appends a control and its key.
-    pub(super) fn push(&mut self, code: KeyCode, spans: Vec<Span<'static>>) {
-        self.items.push((Some(code), Line::from(spans)));
+    pub(super) fn push(&mut self, key: KeyEvent, spans: Vec<Span<'static>>) {
+        self.items.push((Some(key), Line::from(spans)));
     }
 
     /// Appends a separator that has no mouse action.
     pub(super) fn separate(&mut self, text: &'static str, look: &Look) {
         self.items
             .push((None, Line::from(Span::raw(text).fg(look.palette.faint))));
+    }
+
+    /// Appends another row's controls to this one.
+    pub(super) fn append(&mut self, mut other: Self) {
+        self.items.append(&mut other.items);
     }
 
     /// The number of terminal cells occupied by the controls and separators.
@@ -46,14 +51,14 @@ impl Bar {
     /// Appends a setting name and its value chip.
     pub(super) fn setting(
         &mut self,
-        code: char,
+        key: KeyEvent,
         label: &str,
         value: &str,
         active: bool,
         look: &Look,
     ) {
         self.push(
-            KeyCode::Char(code),
+            key,
             vec![
                 Span::raw(format!("{label} ")).fg(look.palette.muted),
                 Self::chip(value.to_owned(), active, look),
@@ -95,7 +100,7 @@ impl Bar {
             if separated {
                 bar.separate(separator, look);
             }
-            bar.push(code, spans);
+            bar.push(code.into(), spans);
         }
         bar
     }
@@ -111,12 +116,12 @@ impl Bar {
     }
 
     /// Looks up the key at a column relative to the start of the visible row.
-    pub(super) fn key_at(&self, column: u16) -> Option<KeyCode> {
+    pub(super) fn key_at(&self, column: u16) -> Option<KeyEvent> {
         let mut offset = usize::from(column);
-        for (code, item) in &self.items {
+        for (key, item) in &self.items {
             let width = item.width();
             if offset < width {
-                return *code;
+                return *key;
             }
             offset -= width;
         }

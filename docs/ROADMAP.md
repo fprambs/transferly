@@ -525,7 +525,8 @@ Maquetas aprobadas el 2026-11-26 (pantallas `t7-*`); el encargo para implementar
 - [x] **Editar archivos con F4**: abre archivos locales en el editor y sube los cambios remotos por la cola, con confirmación si cambió la copia del servidor.
 - [ ] **Marcadores y recientes**: los marcadores de carpetas de la web (`/bookmarks`, ya existen) y los últimos sitios y carpetas abiertos, en la paleta `Ctrl+K` y en la lista de `o`
 - [ ] **Operaciones del servidor que la web ya tiene**: checksum, tamaño de carpetas, comprimir y extraer (herramientas SSH, 5.7), conexión rápida (`Ctrl+O`, `/quick-connections`), y terminal SSH integrada en una pestaña para los sitios que la permiten (5.7c, por WebSocket)
-- [ ] **Navegación sincronizada** (`Ctrl+Y`) y búsqueda de archivos por nombre en la carpeta y sus subcarpetas
+- [x] **Navegación sincronizada** (`Ctrl+Y`): replica los cambios de carpeta en el otro panel y se desactiva si la carpeta no existe.
+- [ ] **Búsqueda de archivos** por nombre en la carpeta y sus subcarpetas.
 
 Comparación con termscp y termirs, para decidir alcance:
 

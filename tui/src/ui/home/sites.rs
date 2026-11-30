@@ -768,7 +768,7 @@ impl Home {
                 if search.contains(point) {
                     action = Some(key(KeyCode::Char('/')));
                 } else if keys.contains(point) {
-                    action = Self::site_bar(keys, look).key_at(point.x - keys.x).map(key);
+                    action = Self::site_bar(keys, look).key_at(point.x - keys.x);
                 } else {
                     let (end, _) = self.selected_site(&view);
                     let first = first_row(rows, view.selected.min(end));
