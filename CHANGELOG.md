@@ -4,6 +4,59 @@ Every release of Transferly, newest first. Versions follow [Semantic Versioning]
 a minor version may change behavior or the API. Each release is an annotated tag `vX.Y.Z` on `main`, made with `scripts/release.sh`
 (see [docs/guides/releases.md](docs/guides/releases.md)).
 
+## [1.1.0-rc.1] - 2026-11-30
+
+### Added
+
+- tui: check for updates once a day and install them with /update
+- tui: notify the desktop when long transfers end
+- tui: connect quickly to an address with Ctrl+N
+- tui: find any action, command, site or folder with Ctrl+K
+- tui: bookmark folders and reopen recent ones
+- tui: import sites from ssh config
+- tui: browse both panels together with Ctrl+Y
+- tui: edit files with F4 in the editor of the person
+- privacy: publish web and terminal notices
+- tui: search tables and color code in the previews
+- tui: preview files with F3 without leaving the panels
+- tui: show a spinner in a panel while its folder loads
+- tui: show the window of transfers with totals and thick gauges
+- tui: open the commands in the middle of the screen
+- tui: keep the local disk left and the site right, with calmer bars
+- tui: manage the sites from a table with forms of each connector
+- tui: open a menu of actions with a right click or F9
+- tui: show the bars of termscp under the panels
+- tui: use the mouse, on by default
+- tui: open files with Enter
+- tui: copy whole folders and show the transfers at any moment
+- tui: copy between panels with a queue and progress bars
+- tui: show every key in a help that filters while typing
+- tui: answer servers and show the connection log
+- tui: ask for the password of sites that ask for it
+- tui: trust the keys of servers from the explorer
+- tui: browse the local disk and sites in two panels
+- cli: short links to the approval page of the terminal client
+- tui: add the main screen with sites, commands and settings
+- tui: open the interface and sign in from it
+- tui: sign the terminal in with profiles and a kept token
+- web: list and end terminal sessions in Security
+- web: approve terminal sign-ins at /cli/authorize
+- api: sign in the terminal client with bearer sessions
+- auth: approve and exchange terminal sign-ins
+- store: add terminal sessions and their approvals
+- config: add the session settings of the terminal client
+
+### Fixed
+
+- auth: keep the user's connections when the terminal client signs out
+- tui: keep hostile names, plain http and stale files away from secrets and paths
+- tui: reuse explorer row order while scrolling
+- backend: update Go cryptography dependencies
+- docker: patch PostgreSQL Bookworm dependencies
+- docker: patch Caddy security dependencies
+- tui: explain every error in the chosen language
+- tui: let the approval address be copied with the mouse
+
 ## [Unreleased]
 
 The server side of the terminal client, `transferly-tui` ([ADR-0029](docs/adr/0029-terminal-client-and-browser-login.md)); the
