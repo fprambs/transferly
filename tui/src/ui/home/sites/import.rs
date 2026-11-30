@@ -272,7 +272,7 @@ impl Home {
                 }
                 if !vault.unlocked {
                     batch.waiting = true;
-                    self.ask_vault(None);
+                    self.ask_vault(None, None);
                     return (Some(Dialog::Importing(batch)), asks);
                 }
             }

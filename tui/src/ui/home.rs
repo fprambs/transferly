@@ -25,6 +25,7 @@ use super::widgets::{centered, error_line, field, highlight, panel, popup};
 
 mod context_menu;
 pub mod edit;
+mod folders;
 mod mouse;
 mod preview;
 mod sites;
@@ -32,8 +33,9 @@ mod sites;
 pub mod ssh_config;
 
 use crate::api::{HostKey, TrustMode};
-use crate::config::{Colors, EnterOnFile};
+use crate::config::{Colors, EnterOnFile, FolderHistory};
 use crate::i18n::Language;
+pub use folders::FolderPicker;
 pub(super) use preview::PREVIEW_LIMIT;
 
 /// The version of this client.
@@ -410,6 +412,8 @@ pub enum Ask {
     CopyPath(String),
     /// Keep the settings of this computer.
     Save,
+    /// Keep the account's bookmarks and recent folders on this computer.
+    SaveFolders(String, FolderHistory),
     /// Change terminal mouse capture.
     Mouse(bool),
     /// Sign this terminal out.
@@ -458,6 +462,8 @@ pub enum Overlay {
         /// The chosen match.
         selected: usize,
     },
+    /// A filterable list of saved folders.
+    Folders(FolderPicker),
     /// The settings.
     Settings {
         /// The chosen row.
@@ -552,6 +558,8 @@ pub enum Overlay {
         error: Option<String>,
         /// The site to open once unlocked.
         site: Option<Uuid>,
+        /// A saved destination to open after unlocking.
+        path: Option<String>,
     },
 }
 
@@ -596,7 +604,8 @@ struct BrowsingSync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
     session: Session,
-    email: String,
+    /// The email scoping the folders kept on this computer.
+    pub(super) email: String,
     locale: String,
     theme: String,
     timezone: String,
@@ -609,6 +618,8 @@ pub struct Home {
     cursor: usize,
     loading: bool,
     vault: Option<VaultStatus>,
+    /// The folders saved for this session's server and account.
+    pub(super) folders: FolderHistory,
     left: Panel,
     right: Panel,
     browsing_sync: BrowsingSync,
@@ -647,6 +658,7 @@ impl Home {
             cursor: 0,
             loading: true,
             vault: None,
+            folders: FolderHistory::default(),
             left: Panel::new(hidden),
             right: Panel::new(hidden),
             browsing_sync: BrowsingSync::default(),
@@ -771,6 +783,7 @@ impl Home {
                 | Overlay::Vault { input, .. }
                 | Overlay::Password { input, .. },
             ) => input.insert(text),
+            Some(Overlay::Folders(picker)) => picker.paste(text),
             Some(Overlay::Prompt { answers, focus, .. }) => answers[*focus].insert(text),
             Some(Overlay::Help { filter, scroll }) => {
                 filter.insert(text);
@@ -820,11 +833,14 @@ impl Home {
                     self.sites = sites;
                     self.loading = false;
                     self.cursor = self.cursor.min(self.rows().len().saturating_sub(1));
-                    Vec::new()
+                    self.open_folder_from_tree(workspace, look)
                 }
                 Ok(_) => Vec::new(),
                 Err(error) => {
                     self.loading = false;
+                    if self.folder_tree_failed(workspace, &error, look) {
+                        return Vec::new();
+                    }
                     self.trouble(&error, look)
                 }
             },
@@ -880,6 +896,9 @@ impl Home {
                 Vec::new()
             }
             Reply::Homed { side, outcome } => {
+                if self.panel_mut(side).ignores_home() {
+                    return Vec::new();
+                }
                 let outcome = self.file_outcome(side, outcome, look);
                 let (text, mut asks) = outcome;
                 let more = self.panel_mut(side).homed(text);
@@ -963,7 +982,11 @@ impl Home {
     /// The vault answered the master password.
     fn unlocked(&mut self, outcome: Result<(), CallError>, look: &Look) -> Vec<Ask> {
         let Some(Overlay::Vault {
-            busy, error, site, ..
+            busy,
+            error,
+            site,
+            path,
+            ..
         }) = &mut self.overlay
         else {
             return Vec::new();
@@ -972,6 +995,7 @@ impl Home {
         match outcome {
             Ok(()) => {
                 let site = *site;
+                let path = path.take();
                 self.overlay = None;
                 self.vault = Some(VaultStatus {
                     initialized: true,
@@ -979,7 +1003,7 @@ impl Home {
                 });
                 self.say(look.messages.get("vault.unlocked"), false);
                 if let Some(site) = site {
-                    return self.open_site(site);
+                    return self.open_site(site, path);
                 }
                 return self
                     .resume_import(look)
@@ -1007,7 +1031,7 @@ impl Home {
                     initialized: true,
                     unlocked: false,
                 });
-                self.ask_vault(None);
+                self.ask_vault(None, None);
                 Vec::new()
             }
             Some("http_404") => {
@@ -1033,6 +1057,7 @@ impl Home {
             Side::Left => &self.left,
             Side::Right => &self.right,
         };
+        let entered = outcome.is_ok() && panel.is_listing_path(path) && panel.path() != path;
         let mirrored = self
             .browsing_sync
             .mirrored
@@ -1053,8 +1078,11 @@ impl Home {
                 true,
             );
         }
-        let (outcome, asks) = self.file_outcome(side, outcome, look);
+        let (outcome, mut asks) = self.file_outcome(side, outcome, look);
         self.panel_mut(side).listed(path, outcome);
+        if entered && let Some(folder) = self.current_folder(side) {
+            asks.extend(self.remember_folder(side, folder));
+        }
         asks
     }
 
@@ -1090,7 +1118,8 @@ impl Home {
                     unlocked: false,
                 });
                 self.last = side;
-                self.ask_vault(site);
+                let path = self.panel(side).open_path().map(str::to_owned);
+                self.ask_vault(site, path);
                 (m.get("errors.vault_locked"), Vec::new())
             }
             Some("credentials_required") => {
@@ -1185,12 +1214,13 @@ impl Home {
     }
 
     /// Asks for the master password, to open a site afterwards.
-    fn ask_vault(&mut self, site: Option<Uuid>) {
+    fn ask_vault(&mut self, site: Option<Uuid>, path: Option<String>) {
         self.overlay = Some(Overlay::Vault {
             input: Input::default(),
             busy: false,
             error: None,
             site,
+            path,
         });
     }
 
@@ -1309,6 +1339,11 @@ impl Home {
                     }
                     (_, Some(side)) if !control && matches!(key.code, KeyCode::Char('y' | 'i')) => {
                         self.entry_shortcut(side, key.code, look)
+                    }
+                    (_, Some(side))
+                        if !control && matches!(key.code, KeyCode::Char('b' | 'B' | 'R')) =>
+                    {
+                        self.folder_shortcut(side, key.code, look)
                     }
                     (_, Some(side)) => self.explorer_key(side, key, look),
                     (_, None) => self.sites_key(key, look),
@@ -1461,7 +1496,7 @@ impl Home {
                     }
                     Some(Row::Site { index, .. }) if key.code == KeyCode::Enter => {
                         let id = self.sites[*index].id;
-                        return self.open_site(id);
+                        return self.open_site(id, None);
                     }
                     _ => {}
                 }
@@ -1472,7 +1507,7 @@ impl Home {
     }
 
     /// Opens a site in the remote panel, asking for the master password first when its credentials are in a locked vault.
-    fn open_site(&mut self, id: Uuid) -> Vec<Ask> {
+    fn open_site(&mut self, id: Uuid, path: Option<String>) -> Vec<Ask> {
         let Some(site) = self.sites.iter().find(|site| site.id == id) else {
             return Vec::new();
         };
@@ -1481,7 +1516,7 @@ impl Home {
             .as_ref()
             .is_some_and(|vault| vault.initialized && !vault.unlocked);
         if locked && !site.secrets.is_empty() {
-            self.ask_vault(Some(site.id));
+            self.ask_vault(Some(site.id), path);
             return Vec::new();
         }
         let source = Source::Site {
@@ -1490,7 +1525,10 @@ impl Home {
         };
         self.last = Side::Right;
         self.focus = Focus::Right;
-        let op = self.right.open(source);
+        let op = match path {
+            Some(path) => self.right.open_at(source, path),
+            None => self.right.open(source),
+        };
         self.files(Side::Right, op).into_iter().collect()
     }
 
@@ -1560,6 +1598,7 @@ impl Home {
                 trusted,
             } => self.host_key_key(key, side, site, shown, trusted),
             Overlay::Commands { input, selected } => self.commands_key(key, input, selected, look),
+            Overlay::Folders(picker) => self.folders_key(key, picker, look),
             Overlay::Settings { selected } => self.settings_key(key, selected, look),
             Overlay::Choose {
                 what,
@@ -1571,6 +1610,7 @@ impl Home {
                 busy,
                 error,
                 site,
+                path,
             } => {
                 if busy {
                     self.overlay = Some(Overlay::Vault {
@@ -1578,6 +1618,7 @@ impl Home {
                         busy,
                         error,
                         site,
+                        path,
                     });
                     return Vec::new();
                 }
@@ -1593,6 +1634,7 @@ impl Home {
                             busy: true,
                             error: None,
                             site,
+                            path,
                         });
                         vec![Ask::Call(Call::Unlock(password))]
                     }
@@ -1603,6 +1645,7 @@ impl Home {
                             busy,
                             error,
                             site,
+                            path,
                         });
                         Vec::new()
                     }
@@ -1932,7 +1975,7 @@ impl Home {
                         look,
                     ),
                     Choice::Workspace => self.show_workspace(self.workspaces[selected].id),
-                    Choice::Site => self.open_site(self.sites[selected].id),
+                    Choice::Site => self.open_site(self.sites[selected].id, None),
                 };
             }
             KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1).min(last),
@@ -2150,6 +2193,7 @@ impl Home {
             Some(Overlay::Commands { input, selected }) => {
                 Self::render_commands(frame, input, *selected, look);
             }
+            Some(Overlay::Folders(picker)) => self.render_folders(frame, picker, look),
             Some(Overlay::Settings { selected }) => {
                 self.render_settings(frame, *selected, look);
             }
@@ -2190,6 +2234,7 @@ impl Home {
                 busy,
                 error,
                 site,
+                ..
             }) => self.render_vault(frame, input, *busy, error.as_deref(), *site, look, spinner),
             None => {}
         }
@@ -2650,6 +2695,9 @@ const HELP: [(&str, &[(&str, &str)]); 6] = [
             (".", "help.hidden"),
             ("s  S", "help.sort"),
             ("r", "help.refresh"),
+            ("b", "folders.toggle"),
+            ("B", "folders.bookmarks"),
+            ("R", "folders.recentHelp"),
             ("Ctrl+G", "help.goto"),
             ("Ctrl+Y", "help.sync"),
             ("o", "help.chooseSite"),

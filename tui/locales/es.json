@@ -62,6 +62,21 @@
     "keysExplorer": "F1 Ayuda · Tab Panel · Enter Abrir · F3 Ver · F4 Editar · F5 Copiar · F6 Renombrar · F7 Carpeta · F8 Borrar · F9 Menú · F10 Salir",
     "keysQueue": "p pausar · x cancelar · R reanudar · [ ] pestañas · ? ayuda"
   },
+  "folders": {
+    "toggle": "Añadir o quitar marcador de carpeta",
+    "bookmarks": "Marcadores",
+    "recent": "Carpetas recientes",
+    "recentHelp": "Carpetas recientes de este panel",
+    "bookmarkAdded": "Marcador añadido",
+    "bookmarkRemoved": "Marcador eliminado",
+    "noFolder": "Abre una carpeta antes de marcarla",
+    "checking": "Comprobando el sitio…",
+    "missing": "El sitio ya no existe. Pulsa Supr para quitarlo.",
+    "unavailable": "Espacio no disponible. Pulsa Supr para quitarlo.",
+    "filter": "Filtrar: ",
+    "empty": "No hay carpetas que coincidan",
+    "keys": "↑↓ Elegir · Enter Abrir · Supr Quitar · Esc Cerrar"
+  },
   "commands": {
     "import": "importar sitios SFTP desde ~/.ssh/config",
     "sites": "ver y administrar sitios",

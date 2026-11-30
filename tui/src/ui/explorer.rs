@@ -188,6 +188,8 @@ pub struct Panel {
     source: Option<Source>,
     path: String,
     pending: Option<Pending>,
+    open_path: Option<String>,
+    ignore_home: bool,
     select: Option<String>,
     entries: Vec<Entry>,
     rows: Vec<Row>,
@@ -212,6 +214,8 @@ impl Panel {
             source: None,
             path: String::new(),
             pending: None,
+            open_path: None,
+            ignore_home: false,
             select: None,
             entries: Vec::new(),
             rows: Vec::new(),
@@ -309,9 +313,40 @@ impl Panel {
         Op::Home
     }
 
+    /// Starts a site at a saved path and retains it through connection retries.
+    pub(super) fn open_at(&mut self, source: Source, path: String) -> Op {
+        let ignore_home = self.ignore_home || self.homing();
+        self.open(source);
+        self.ignore_home = ignore_home;
+        self.open_path = Some(path.clone());
+        self.start_listing(path.clone(), None);
+        Op::List(path)
+    }
+
+    /// The saved destination to carry through a vault unlock.
+    pub(super) fn open_path(&self) -> Option<&str> {
+        self.open_path.as_deref()
+    }
+
     /// Shows nothing.
     pub fn close(&mut self) {
         *self = Self::new(self.hidden);
+    }
+
+    /// Lists a saved local folder, superseding any initial home-folder request.
+    pub(super) fn go_to_saved(&mut self, path: String) -> Vec<PanelAsk> {
+        self.ignore_home |= self.homing();
+        self.go(path)
+    }
+
+    /// Whether a home-folder request is waiting for its reply.
+    fn homing(&self) -> bool {
+        self.loading && self.pending.is_none() && self.path.is_empty()
+    }
+
+    /// Drops a home reply superseded by opening a saved folder.
+    pub(super) fn ignores_home(&mut self) -> bool {
+        std::mem::take(&mut self.ignore_home)
     }
 
     /// Lists a folder, keeping the current one in view until it arrives.
@@ -321,15 +356,25 @@ impl Panel {
 
     /// Starts a listing and records whether it was a relative folder change.
     fn list(&mut self, path: String, navigation: Option<Navigation>) -> Vec<PanelAsk> {
+        self.start_listing(path.clone(), navigation);
+        vec![PanelAsk::Op(Op::List(path))]
+    }
+
+    /// Starts waiting for a folder listing.
+    fn start_listing(&mut self, path: String, navigation: Option<Navigation>) {
         self.pending = Some(Pending {
-            path: path.clone(),
+            path,
             ticks: 0,
             ticket: ListingTicket(Arc::new(())),
             navigation,
         });
         self.loading = true;
         self.error = None;
-        vec![PanelAsk::Op(Op::List(path))]
+    }
+
+    /// Whether the panel is waiting for the given path.
+    pub(super) fn is_listing_path(&self, path: &str) -> bool {
+        self.pending.as_ref().map(|pending| pending.path.as_str()) == Some(path)
     }
 
     /// Whether a reply belongs to this exact pending listing.
@@ -368,13 +413,14 @@ impl Panel {
 
     /// A folder was listed, or why not; an answer for a folder no longer asked for is dropped.
     pub fn listed(&mut self, path: &str, outcome: Result<Vec<Entry>, String>) {
-        if self.pending.as_ref().map(|pending| pending.path.as_str()) != Some(path) {
+        if !self.is_listing_path(path) {
             return;
         }
         self.pending = None;
         self.loading = false;
         match outcome {
             Ok(entries) => {
+                self.open_path = None;
                 if self.path != path {
                     self.marks.clear();
                     self.filter = Input::default();
@@ -395,6 +441,9 @@ impl Panel {
 
     /// Tries again what failed: the folder in view, or the home folder when none was listed yet.
     pub fn retry(&mut self) -> Vec<PanelAsk> {
+        if let Some(path) = &self.open_path {
+            return self.go(path.clone());
+        }
         if !self.path.is_empty() {
             return self.go(self.path.clone());
         }
@@ -532,6 +581,7 @@ impl Panel {
                 return vec![PanelAsk::Op(Op::Disconnect)];
             }
             if key.code == KeyCode::Esc {
+                self.open_path = None;
                 self.pending = None;
                 self.select = None;
                 self.loading = false;

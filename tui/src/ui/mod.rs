@@ -72,6 +72,7 @@ pub fn setup(
         theme: DEFAULT_THEME.to_owned(),
         settings: config.settings.clone(),
         profiles: config.profiles.clone(),
+        folders: config.folders.clone(),
         host,
         browser_possible: login::can_open_browser(&env),
         signed_in,

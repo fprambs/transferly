@@ -3,7 +3,7 @@
 //! It never awaits the network itself, so drawing never stops.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
@@ -21,12 +21,15 @@ use super::home::{Call, CallError, PREVIEW_LIMIT, Reply, Session, Side};
 use super::transfers::{Direction, Job};
 use crate::api::Api;
 use crate::api::ApiError;
-use crate::config::Config;
+use crate::config::{Config, FolderHistory};
 use crate::login::{self, Listener, Pkce};
 use crate::secrets::TokenStore;
 use transferly_client::models::CopyInput;
 
 mod ssh_import;
+
+/// Serializes config updates, including asynchronous sign-in and sign-out.
+static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 
 /// The events of the terminal, or of a test, the loop reads.
 pub type Events<'a> = Pin<Box<dyn Stream<Item = Event> + 'a>>;
@@ -71,7 +74,7 @@ pub struct Ports {
 ///
 /// # Panics
 ///
-/// The editor task panics or is cancelled, or the configured tick interval is zero.
+/// The editor or config writer task panics or is cancelled, or the tick interval is zero.
 #[allow(
     clippy::too_many_lines,
     reason = "one arm per effect, each a few lines"
@@ -272,11 +275,21 @@ pub async fn run(
                     });
                 }
                 Effect::SaveSettings(settings) => {
-                    let (results, config_path) = (results.clone(), ports.config_path.clone());
-                    tokio::task::spawn_blocking(move || {
-                        let _ = results
-                            .blocking_send(Event::Saved(save_settings(&config_path, settings)));
-                    });
+                    let path = ports.config_path.clone();
+                    let outcome =
+                        tokio::task::spawn_blocking(move || save_settings(&path, settings))
+                            .await
+                            .expect("the task saving settings");
+                    app.handle(Event::Saved(outcome));
+                }
+                Effect::SaveFolders(server, email, folders) => {
+                    let path = ports.config_path.clone();
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        save_folders(&path, server, email, folders)
+                    })
+                    .await
+                    .expect("the task saving folders");
+                    app.handle(Event::Saved(outcome));
                 }
             }
         }
@@ -367,6 +380,7 @@ async fn exchange(
     if let Err(error) = kept {
         return Event::SignInFailed(Failure::NotKept(error.to_string()));
     }
+    let _write = CONFIG_WRITE.lock().expect("config writer");
     let mut config = Config::load(&config_path).unwrap_or_default();
     config.signed_in(&origin, &token.user.email);
     if let Err(error) = config.save(&config_path) {
@@ -386,9 +400,24 @@ fn save_settings(
     config_path: &std::path::Path,
     settings: crate::config::Settings,
 ) -> Result<(), String> {
+    let _write = CONFIG_WRITE.lock().expect("config writer");
     let mut config = Config::load(config_path).map_err(said)?;
     config.settings = settings;
     config.save(config_path).map_err(said)
+}
+
+/// Updates one account's folders without replacing other accounts or settings.
+fn save_folders(
+    path: &Path,
+    server: String,
+    email: String,
+    folders: FolderHistory,
+) -> Result<(), String> {
+    let _write = CONFIG_WRITE.lock().expect("config writer");
+    let mut config = Config::load(path).map_err(said)?;
+    let accounts = config.folders.entry(server).or_default();
+    accounts.insert(email, folders);
+    config.save(path).map_err(said)
 }
 
 /// What went wrong, in words.
@@ -1052,6 +1081,7 @@ async fn logout(
     let origin = session.server.origin().ascii_serialization();
     tokio::task::spawn_blocking(move || {
         tokens.delete(&origin).map_err(said)?;
+        let _write = CONFIG_WRITE.lock().expect("config writer");
         let mut config = Config::load(&config_path).map_err(said)?;
         if config.current.as_deref() == Some(origin.as_str()) {
             config.current = None;

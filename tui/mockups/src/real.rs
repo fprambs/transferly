@@ -44,6 +44,7 @@ fn app(language: Language, browser: bool) -> App {
         theme: "transferly-dark".to_owned(),
         settings: Settings::default(),
         profiles: vec![profile("https://files.acme.com", "ana@acme.com"), profile("https://transferly.lan", "admin@home.lan")],
+        folders: Default::default(),
         host: "laptop".to_owned(),
         browser_possible: browser,
         signed_in: None,
@@ -172,6 +173,7 @@ pub fn shots() -> Vec<Shot> {
         theme: "transferly-dark".to_owned(),
         settings: Settings::default(),
         profiles: Vec::new(),
+        folders: Default::default(),
         host: "laptop".to_owned(),
         browser_possible: true,
         signed_in: Some(Kept {

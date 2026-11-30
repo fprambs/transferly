@@ -183,7 +183,7 @@ impl Home {
             match key.code {
                 KeyCode::Esc => return Vec::new(),
                 KeyCode::Enter if selected.is_some() => {
-                    return self.open_site(selected.expect("a selected site"));
+                    return self.open_site(selected.expect("a selected site"), None);
                 }
                 KeyCode::Up | KeyCode::Char('k') => view.selected = view.selected.saturating_sub(1),
                 KeyCode::Down | KeyCode::Char('j') => view.selected = (view.selected + 1).min(end),
@@ -394,7 +394,7 @@ impl Home {
             self.site_notice(view, look.messages.get("siteView.vaultSetup"));
         } else if needs_vault && self.vault.as_ref().is_some_and(|vault| !vault.unlocked) {
             view.pending = Some(Pending::Vault(action));
-            self.ask_vault(None);
+            self.ask_vault(None, None);
         } else {
             view.pending = Some(Pending::Running(action.clone()));
             asks.push(Ask::Call(Call::Site(workspace, action)));

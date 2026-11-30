@@ -39,6 +39,7 @@ fn setup_with(profiles: Vec<Profile>, browser_possible: bool) -> Setup {
         theme: DEFAULT_THEME.to_owned(),
         settings: Settings::default(),
         profiles,
+        folders: std::collections::BTreeMap::default(),
         host: "laptop".to_owned(),
         browser_possible,
         signed_in: None,

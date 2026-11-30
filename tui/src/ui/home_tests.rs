@@ -3012,6 +3012,7 @@ mod interface {
                 server: server.to_owned(),
                 account: Some("ana@example.com".to_owned()),
             }],
+            folders: std::collections::BTreeMap::default(),
             host: "laptop".to_owned(),
             browser_possible: true,
             signed_in: Some(Kept {
@@ -3348,13 +3349,14 @@ mod interface {
         );
         assert!(home(&app).overlay().is_none());
         assert!(text(&app).contains("Loading /docs…"));
-        nothing(
-            &app.handle(reply(
+        assert!(matches!(
+            app.handle(reply(
                 current.clone(),
                 Ok(vec![entry("arrived.txt", Kind::File)]),
-            )),
-            "",
-        );
+            ))
+            .as_slice(),
+            [Effect::SaveFolders(_, _, folders)] if folders.remote[0].path == "/docs"
+        ));
         assert!(text(&app).contains("arrived.txt"));
         assert_eq!(home(&app).panel(side).path(), "/docs");
 
@@ -3590,6 +3592,120 @@ mod interface {
             (config.settings.colors, config.current),
             (Colors::Terminal, None)
         );
+    }
+
+    /// The runtime saves visits and bookmark edits before quitting, keeping other accounts and settings.
+    #[tokio::test]
+    async fn persists_saved_folders_through_the_loop() {
+        use crate::config::{FolderHistory, FolderSource, SavedFolder};
+
+        let server = MockServer::start().await;
+        let origin = server.uri();
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let tokens: Arc<dyn TokenStore> = Arc::from(secrets::open(
+            dir.path(),
+            Ok(keyring_core::mock::Store::new().expect("mock")),
+        ));
+        tokens.set(&origin, "t").expect("token");
+        let ports = ports(
+            dir.path(),
+            tokens.clone(),
+            Arc::new(|_: &str| true),
+            Arc::new(Mutex::new(Vec::new())),
+        );
+        let folder = SavedFolder {
+            source: FolderSource::Local,
+            path: dir.path().to_string_lossy().into_owned(),
+        };
+        let other = FolderHistory {
+            bookmarks: vec![SavedFolder {
+                source: FolderSource::Local,
+                path: "/other-account".to_owned(),
+            }],
+            remote: vec![SavedFolder {
+                source: FolderSource::Site {
+                    workspace: id(2),
+                    site: id(33),
+                    name: "Archives".to_owned(),
+                },
+                path: "/vault".to_owned(),
+            }],
+            ..Default::default()
+        };
+        let mut config = Config::default();
+        config.signed_in(&origin, "ana@example.com");
+        config.settings.mouse = false;
+        config.folders.entry(origin.clone()).or_default().extend([
+            (
+                "ana@example.com".to_owned(),
+                FolderHistory {
+                    bookmarks: vec![folder.clone()],
+                    ..Default::default()
+                },
+            ),
+            ("other@example.com".to_owned(), other.clone()),
+        ]);
+        config
+            .folders
+            .entry("https://different.example.com".to_owned())
+            .or_default()
+            .insert("ana@example.com".to_owned(), other.clone());
+        config.save(&ports.config_path).expect("config");
+        let config = Config::load(&ports.config_path).expect("reload config");
+        let mut app = App::new(crate::ui::setup(
+            &config,
+            tokens.as_ref(),
+            |_| None,
+            "laptop".to_owned(),
+        ));
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        let input = futures::stream::unfold(receive, |mut receive| async {
+            receive.recv().await.map(|event| (event, receive))
+        });
+        let mut step = 0;
+        let mut draw = |app: &App| {
+            let state = home(app);
+            let left = state.panel(Side::Left);
+            match step {
+                0 if !left.path().is_empty() && !left.listing() => {
+                    send.send(press(KeyCode::Tab)).expect("left panel");
+                    send.send(press(KeyCode::Char('B'))).expect("bookmarks");
+                    send.send(press(KeyCode::Enter)).expect("saved folder");
+                }
+                1 if left.path() == folder.path && !left.listing() => {
+                    send.send(press(KeyCode::Char('b')))
+                        .expect("toggle bookmark");
+                    send.send(Event::Key(ctrl('c'))).expect("quit");
+                }
+                _ => return Ok(()),
+            }
+            step += 1;
+            Ok(())
+        };
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            runtime::run(&mut app, &ports, Box::pin(input), &mut draw),
+        )
+        .await
+        .expect("completed the visits")
+        .expect("runtime");
+
+        let saved = Config::load(&ports.config_path).expect("saved config");
+        let accounts = &saved.folders[&origin];
+        assert_eq!(accounts["ana@example.com"].local[0], folder);
+        assert_eq!(accounts["ana@example.com"].bookmarks.len(), 0);
+        assert_eq!(accounts["other@example.com"], other);
+        assert_eq!(
+            saved.folders["https://different.example.com"]["ana@example.com"],
+            other
+        );
+        assert!(!saved.settings.mouse);
+
+        let mut other_user = user("en", DEFAULT_THEME);
+        other_user.email = "other@example.com".to_owned();
+        app.handle(Event::Replied(Reply::Me(Ok(other_user))));
+        app.handle(press(KeyCode::Char('B')));
+        assert!(text(&app).contains("Local disk: /other-account"));
     }
 
     /// F4 downloads, runs the editor, checks the server version and queues confirmed saves.
@@ -5209,17 +5325,18 @@ fn sync_listing(home: &mut Home, look: &mut Look, side: Side, path: &str, folder
         })
         .into_iter()
         .collect();
-    nothing(
-        &home.reply(
+    assert!(matches!(
+        home.reply(
             Reply::Listed {
                 side,
                 path: path.to_owned(),
                 outcome: Ok(entries),
             },
             look,
-        ),
-        "",
-    );
+        )
+        .as_slice(),
+        [Ask::SaveFolders(_, _)]
+    ));
 }
 
 /// Delivers the missing-folder reply for a listing.
@@ -5660,4 +5777,330 @@ fn handles_unavailable_ssh_import_prerequisites() {
         .as_slice(),
         [Ask::Leave(Some(_))]
     ));
+}
+
+/// Adds, opens and removes local bookmarks with the keyboard and mouse.
+#[test]
+fn manages_local_folder_bookmarks() {
+    use super::mouse::MouseKind;
+
+    let mut look = Look::new(
+        Language::English,
+        DEFAULT_THEME,
+        ColorMode::Plain,
+        Settings::default(),
+    );
+    let mut home = loaded(&mut look, None);
+    let size = (120, 24);
+    for _ in 0..2 {
+        home.key(key(KeyCode::Tab), &mut look);
+        nothing(&home.key(key(KeyCode::Char('b')), &mut look), "");
+        assert!(draw(&home, &look, size.0, size.1).contains("Open a folder before bookmarking it"));
+    }
+    home.key(key(KeyCode::BackTab), &mut look);
+
+    sync_home_path(&mut home, &mut look, Side::Left, "/docs");
+    sync_listing(&mut home, &mut look, Side::Left, "/docs", None);
+    for notice in ["Bookmark added", "Bookmark removed", "Bookmark added"] {
+        assert!(matches!(
+            home.key(key(KeyCode::Char('b')), &mut look).as_slice(),
+            [Ask::SaveFolders(email, _)] if email == "ana@example.com"
+        ));
+        assert_eq!(home.notice().expect("notice").text, notice);
+    }
+
+    home.key(key(KeyCode::BackTab), &mut look);
+    sync_open_site(&mut home, &mut look, "/remote", "files");
+    home.key(key(KeyCode::Char('b')), &mut look);
+    home.key(key(KeyCode::Char('B')), &mut look);
+    let shown = draw(&home, &look, size.0, size.1);
+    assert!(shown.contains("home-nas: /remote"));
+    assert!(shown.contains("Local disk: /docs"));
+
+    nothing(
+        &home
+            .mouse(
+                ratatui::layout::Rect::new(0, 0, size.0, size.1),
+                ratatui::layout::Position::new(0, 0),
+                MouseKind::Left,
+                false,
+                &mut look,
+            )
+            .0,
+        "",
+    );
+    for code in [
+        KeyCode::Down,
+        KeyCode::Up,
+        KeyCode::Char('z'),
+        KeyCode::F(2),
+    ] {
+        nothing(&home.key(key(code), &mut look), "");
+    }
+    assert!(draw(&home, &look, size.0, size.1).contains("No matching folders"));
+    nothing(&home.key(key(KeyCode::Delete), &mut look), "");
+    nothing(&home.key(key(KeyCode::Enter), &mut look), "");
+    home.key(key(KeyCode::Backspace), &mut look);
+    home.paste("LOCAL");
+    assert_eq!(
+        click(&mut home, &mut look, size, "Local disk: /docs"),
+        vec![sync_list_ask(Side::Left, "/docs")]
+    );
+    assert_eq!(home.focus(), Focus::Left);
+    nothing(
+        &home.reply(
+            Reply::Listed {
+                side: Side::Left,
+                path: "/docs".to_owned(),
+                outcome: Ok(Vec::new()),
+            },
+            &mut look,
+        ),
+        "opening the current folder does not write history",
+    );
+
+    home.key(key(KeyCode::Char('B')), &mut look);
+    home.paste("/docs");
+    assert!(matches!(
+        home.key(key(KeyCode::Delete), &mut look).as_slice(),
+        [Ask::SaveFolders(_, folders)] if folders.bookmarks.len() == 1
+    ));
+    nothing(&home.key(key(KeyCode::Esc), &mut look), "");
+    assert!(home.overlay().is_none());
+}
+
+/// Keeps the last 20 distinct successful visits on each side and removes a recent by its filtered row.
+#[test]
+fn keeps_distinct_recent_folders_per_side() {
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    home.key(key(KeyCode::Tab), &mut look);
+
+    for number in (0..22).chain([5]) {
+        let path = format!("/local-{number:02}");
+        home.key(ctrl('g'), &mut look);
+        home.key(ctrl('u'), &mut look);
+        home.paste(&path);
+        assert_eq!(
+            home.key(key(KeyCode::Enter), &mut look),
+            vec![sync_list_ask(Side::Left, &path)]
+        );
+        sync_listing(&mut home, &mut look, Side::Left, &path, None);
+    }
+    home.key(ctrl('g'), &mut look);
+    home.key(ctrl('u'), &mut look);
+    home.paste("/missing");
+    home.key(key(KeyCode::Enter), &mut look);
+    sync_missing(&mut home, &mut look, Side::Left, "/missing");
+
+    home.key(key(KeyCode::Char('R')), &mut look);
+    let shown = draw(&home, &look, 120, 35);
+    assert!(shown.contains("Recent folders"));
+    let paths: Vec<_> = shown
+        .lines()
+        .filter_map(|line| line.split_once("Local disk: ").map(|(_, path)| &path[..9]))
+        .collect();
+    let expected: Vec<_> = std::iter::once(5)
+        .chain((2..22).rev().filter(|number| *number != 5))
+        .map(|number| format!("/local-{number:02}"))
+        .collect();
+    assert_eq!(paths, expected);
+
+    home.paste("21");
+    assert!(matches!(
+        home.key(key(KeyCode::Delete), &mut look).as_slice(),
+        [Ask::SaveFolders(_, folders)] if folders.local.len() == 19
+    ));
+    home.key(key(KeyCode::Esc), &mut look);
+
+    home.key(key(KeyCode::BackTab), &mut look);
+    sync_open_site(&mut home, &mut look, "/remote", "files");
+    home.key(key(KeyCode::Char('R')), &mut look);
+    let shown = draw(&home, &look, 120, 24);
+    assert!(shown.contains("home-nas: /remote"));
+    assert!(!shown.contains("Local disk: /local"));
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![Ask::Call(Call::Tree(id(1)))]
+    );
+    assert_eq!(
+        home.reply(
+            Reply::Tree {
+                workspace: id(1),
+                outcome: Ok((Vec::new(), vec![site(22, "home-nas", None, false)])),
+            },
+            &mut look,
+        ),
+        vec![sync_list_ask(Side::Right, "/remote")]
+    );
+    nothing(
+        &home.reply(
+            Reply::Listed {
+                side: Side::Right,
+                path: "/remote".to_owned(),
+                outcome: Ok(Vec::new()),
+            },
+            &mut look,
+        ),
+        "reopening the newest remote entry keeps history unchanged",
+    );
+}
+
+/// Checks a bookmarked site in another workspace and keeps its destination through connection prompts.
+#[test]
+fn reopens_remote_bookmarks_across_workspaces() {
+    use crate::config::{FolderSource, SavedFolder};
+
+    let mut look = look();
+    let mut home = loaded(&mut look, Some((true, false)));
+    home.folders.bookmarks.push(SavedFolder {
+        source: FolderSource::Site {
+            workspace: id(2),
+            site: id(33),
+            name: "Team archive".to_owned(),
+        },
+        path: "/projects".to_owned(),
+    });
+    home.key(key(KeyCode::Tab), &mut look);
+    let mut local = home.clone();
+    local.folders.bookmarks.insert(
+        0,
+        SavedFolder {
+            source: FolderSource::Local,
+            path: "/saved".to_owned(),
+        },
+    );
+    local.key(key(KeyCode::Char('B')), &mut look);
+    assert_eq!(
+        local.key(key(KeyCode::Enter), &mut look),
+        vec![sync_list_ask(Side::Left, "/saved")]
+    );
+    sync_listing(&mut local, &mut look, Side::Left, "/saved", None);
+    nothing(
+        &local.reply(
+            Reply::Homed {
+                side: Side::Left,
+                outcome: Ok("/default".to_owned()),
+            },
+            &mut look,
+        ),
+        "late home reply",
+    );
+    assert_eq!(local.panel(Side::Left).path(), "/saved");
+
+    home.key(key(KeyCode::Char('B')), &mut look);
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![Ask::Call(Call::Tree(id(2)))]
+    );
+    home.paste("ignored");
+    nothing(&home.key(key(KeyCode::Delete), &mut look), "");
+    assert!(draw(&home, &look, 120, 24).contains("Checking site"));
+
+    let tree = |sites| Reply::Tree {
+        workspace: id(2),
+        outcome: Ok((Vec::new(), sites)),
+    };
+    let failed = |code| Reply::Tree {
+        workspace: id(2),
+        outcome: Err(refused(code)),
+    };
+    let mut missing = home.clone();
+    nothing(&missing.reply(tree(Vec::new()), &mut look), "");
+    assert!(draw(&missing, &look, 120, 24).contains("Press Delete to remove this entry"));
+    assert!(matches!(
+        missing.key(key(KeyCode::Delete), &mut look).as_slice(),
+        [Ask::SaveFolders(_, folders)] if folders.bookmarks.is_empty()
+    ));
+
+    let mut unavailable = home.clone();
+    nothing(
+        &unavailable.reply(failed("workspace_not_found"), &mut look),
+        "",
+    );
+    assert!(draw(&unavailable, &look, 120, 24).contains("Workspace unavailable"));
+    let mut retry = home.clone();
+    nothing(&retry.reply(failed("server_busy"), &mut look), "");
+    assert!(matches!(retry.overlay(), Some(Overlay::Folders(_))));
+    assert_eq!(
+        retry.key(key(KeyCode::Enter), &mut look),
+        vec![Ask::Call(Call::Tree(id(2)))]
+    );
+
+    nothing(
+        &home.reply(
+            tree(vec![site(33, "Renamed archive", None, true)]),
+            &mut look,
+        ),
+        "",
+    );
+    assert!(matches!(home.overlay(), Some(Overlay::Vault { .. })));
+    let list = Ask::Call(Call::Files {
+        workspace: id(2),
+        site: id(33),
+        side: Side::Right,
+        op: Op::List("/projects".to_owned()),
+    });
+    assert_eq!(
+        home.reply(Reply::Unlocked(Ok(())), &mut look),
+        vec![list.clone()]
+    );
+    assert_eq!(home.focus(), Focus::Right);
+
+    let refused_listing = |code| Reply::Listed {
+        side: Side::Right,
+        path: "/projects".to_owned(),
+        outcome: Err(refused(code)),
+    };
+    nothing(&home.reply(refused_listing("vault_locked"), &mut look), "");
+    assert_eq!(
+        home.reply(Reply::Unlocked(Ok(())), &mut look),
+        vec![list.clone()]
+    );
+    nothing(
+        &home.reply(refused_listing("credentials_required"), &mut look),
+        "",
+    );
+    home.paste("site password");
+    assert_eq!(
+        home.key(key(KeyCode::Enter), &mut look),
+        vec![Ask::Call(Call::Credential {
+            workspace: id(2),
+            site: id(33),
+            side: Side::Right,
+            password: "site password".to_owned(),
+        })]
+    );
+    assert_eq!(
+        home.reply(
+            Reply::Credentialed {
+                side: Side::Right,
+                outcome: Ok(()),
+            },
+            &mut look,
+        ),
+        vec![list]
+    );
+    sync_listing(&mut home, &mut look, Side::Right, "/projects", None);
+    assert!(matches!(
+        home.key(key(KeyCode::Char('b')), &mut look).as_slice(),
+        [Ask::SaveFolders(_, _)]
+    ));
+    assert!(
+        home.folders.bookmarks.is_empty(),
+        "site name changes preserve identity"
+    );
+}
+
+/// Folder keys appear in help in Spanish.
+#[test]
+fn shows_folder_shortcuts_in_spanish_help() {
+    let mut look = look();
+    let mut home = loaded(&mut look, None);
+    look.speak("es");
+    home.key(key(KeyCode::F(1)), &mut look);
+    home.paste("carpeta");
+    let shown = draw(&home, &look, 120, 35);
+    assert!(shown.contains("Añadir o quitar marcador de carpeta"));
+    assert!(shown.contains("Carpetas recientes de este panel"));
 }
