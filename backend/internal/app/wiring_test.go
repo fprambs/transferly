@@ -252,3 +252,16 @@ func TestPersistenceLogger(t *testing.T) {
 		t.Fatalf("missing diagnostic: %s", logs.String())
 	}
 }
+
+// TestMCPOAuthWiring verifies that the configured public origin identifies the MCP resource.
+func TestMCPOAuthWiring(t *testing.T) {
+	cfg := config.Config{BaseURL: "https://files.example.invalid", MCPClientID: "claude"}
+	w, err := newWiring(cfg, slog.New(slog.DiscardHandler), nil, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.deps.MCPOAuth == nil || w.deps.MCPOAuth.Client.ID != "claude" ||
+		w.deps.MCPOAuth.Client.Resource != cfg.BaseURL+"/mcp" || w.deps.Limits.MCPToken == nil {
+		t.Fatal("MCP OAuth is missing its client, canonical resource or limiter")
+	}
+}

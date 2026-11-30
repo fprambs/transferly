@@ -61,6 +61,8 @@ type Config struct {
 	CLISessionMax time.Duration
 	// CLILogin lets the terminal client sign in through the browser (ADR-0029). On by default.
 	CLILogin bool
+	// MCPClientID is the preregistered OAuth client ID. Empty disables MCP OAuth.
+	MCPClientID string
 	// AllowedNetworks lists the private networks sites may point to; public addresses are always allowed.
 	AllowedNetworks []netip.Prefix
 	// TrustedProxies lists the IP addresses or networks whose X-Forwarded-For header is believed.
@@ -137,6 +139,7 @@ func Load(getenv func(string) string) (Config, error) {
 		CLISessionIdle:    defaultCLISessionIdle,
 		CLISessionMax:     defaultCLISessionMax,
 		CLILogin:          true,
+		MCPClientID:       strings.TrimSpace(getenv("TRANSFERLY_MCP_CLIENT_ID")),
 		JanitorInterval:   defaultJanitor,
 		ActivityRetention: defaultActivityRetention,
 		TransferLimits:    TransferLimits{Global: 32, PerWorkspace: 16, PerUser: 8, PerSite: 4},
@@ -224,6 +227,9 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("invalid TRANSFERLY_BASE_URL %q: %w", cfg.BaseURL, err))
 	}
 	cfg.BaseURL = origin
+	if cfg.MCPClientID != "" && !cfg.CookieSecure() {
+		errs = append(errs, errors.New("TRANSFERLY_MCP_CLIENT_ID requires an HTTPS TRANSFERLY_BASE_URL"))
+	}
 	if domain := getenv("TRANSFERLY_DOMAIN"); domain != "" && !strings.EqualFold(origin, "https://"+domain) {
 		errs = append(errs, errors.New("TRANSFERLY_BASE_URL must match https://TRANSFERLY_DOMAIN when a domain is configured"))
 	}
