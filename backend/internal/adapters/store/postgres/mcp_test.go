@@ -2,11 +2,17 @@ package postgres_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/fprambs/transferly/internal/adapters/store/postgres"
+	"github.com/fprambs/transferly/internal/adapters/store/postgres/db"
 	"github.com/fprambs/transferly/internal/adapters/store/postgres/pgtest"
 	"github.com/fprambs/transferly/internal/core/mcpaccess"
 	"github.com/fprambs/transferly/internal/core/workspace"
@@ -74,5 +80,72 @@ func TestMCPLinks(t *testing.T) {
 	}
 	if err := store.RevokeMCPLink(ctx, link, user); err == nil {
 		t.Fatal("closed database accepted a revocation")
+	}
+}
+
+// TestMCPAuthorizationCodes checks that failed exchanges leave the code usable and concurrent exchanges consume it once.
+func TestMCPAuthorizationCodes(t *testing.T) {
+	ctx := t.Context()
+	store, err := postgres.Open(ctx, pgtest.MigratedDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	user, link := uuid.New(), uuid.New()
+	if _, err := store.DB().Exec(ctx, `INSERT INTO users (id, email, password_hash) VALUES ($1, 'code@example.invalid', 'x')`, user); err != nil {
+		t.Fatal(err)
+	}
+	queries := db.New(store.DB())
+	if err := queries.InsertMCPLink(ctx, db.InsertMCPLinkParams{ID: link, UserID: user, ClientID: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	hash := sha256.Sum256([]byte("synthetic code"))
+	code := db.InsertMCPAuthorizationCodeParams{
+		CodeHash: hash[:], LinkID: link, Resource: "https://files.example.invalid/mcp",
+		RedirectUri: mcpaccess.ClaudeRedirectURI, Challenge: strings.Repeat("A", 43), ExpiresAt: now.Add(5 * time.Minute),
+	}
+	if err := queries.InsertMCPAuthorizationCode(ctx, code); err != nil {
+		t.Fatal(err)
+	}
+	exchange := db.ConsumeMCPAuthorizationCodeParams{
+		CodeHash: hash[:], ClientID: "claude", Resource: code.Resource,
+		RedirectUri: code.RedirectUri, Challenge: code.Challenge, ExchangedAt: now,
+	}
+	wrong := exchange
+	wrong.Challenge = strings.Repeat("B", 43)
+	if _, err := queries.ConsumeMCPAuthorizationCode(ctx, wrong); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("wrong challenge: %v", err)
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			id, err := queries.ConsumeMCPAuthorizationCode(ctx, exchange)
+			if err == nil && id != link {
+				err = errors.New("exchange returned the wrong link")
+			}
+			results <- err
+		}()
+	}
+	first, second := <-results, <-results
+	if !((first == nil && errors.Is(second, pgx.ErrNoRows)) || (second == nil && errors.Is(first, pgx.ErrNoRows))) {
+		t.Fatalf("concurrent exchange: %v, %v", first, second)
+	}
+	if err := queries.InsertMCPAuthorizationCode(ctx, code); err != nil {
+		t.Fatal(err)
+	}
+	expired := exchange
+	expired.ExchangedAt = code.ExpiresAt
+	if _, err := queries.ConsumeMCPAuthorizationCode(ctx, expired); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("expired exchange: %v", err)
+	}
+	if err := store.RevokeMCPLink(ctx, link, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queries.ConsumeMCPAuthorizationCode(ctx, exchange); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("revoked exchange: %v", err)
+	}
+	if removed, err := queries.DeleteExpiredMCPAuthorizationCodes(ctx, code.ExpiresAt); err != nil || removed != 1 {
+		t.Fatalf("expiry cleanup: %d, %v", removed, err)
 	}
 }

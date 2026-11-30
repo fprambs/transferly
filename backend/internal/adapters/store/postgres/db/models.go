@@ -95,6 +95,15 @@ type KnownHost struct {
 	AcceptedBy        uuid.NullUUID
 }
 
+type McpAuthorizationCode struct {
+	CodeHash    []byte
+	LinkID      uuid.UUID
+	Resource    string
+	RedirectUri string
+	Challenge   string
+	ExpiresAt   time.Time
+}
+
 type McpLink struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
