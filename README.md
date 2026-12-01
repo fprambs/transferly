@@ -67,24 +67,27 @@ Está pensado para equipos: cada persona tiene su cuenta y su espacio personal, 
 
 ## Inicio rápido
 
-Solo necesitas Docker con Compose v2. No hace falta clonar nada: bajas un archivo y Docker descarga las imágenes publicadas.
+Solo necesitas Docker con Compose v2. Un comando instala la última versión en `~/transferly-server`, con una contraseña aleatoria
+para la base de datos, y la deja corriendo:
 
 ```sh
-mkdir transferly && cd transferly
-curl -fsSLO https://raw.githubusercontent.com/fprambs/transferly/v1.1.2/compose.yaml
-docker compose up -d
+curl -fsSL https://raw.githubusercontent.com/fprambs/transferly/main/install.sh | sh
 ```
 
 Abre **http://localhost:8080**. El asistente del primer arranque crea la cuenta de administración. Después configuras el vault con tu contraseña maestra y guardas tu primer sitio.
 
-Para publicarlo con HTTPS y certificados automáticos:
+Para publicarlo en un dominio con HTTPS y certificados automáticos, apunta el DNS del dominio al servidor, abre los puertos 80 y
+443, y pásale el dominio:
 
 ```sh
-TRANSFERLY_DOMAIN=transferly.tuempresa.com TRANSFERLY_BASE_URL=https://transferly.tuempresa.com docker compose --profile https up -d
+curl -fsSL https://raw.githubusercontent.com/fprambs/transferly/main/install.sh | TRANSFERLY_DOMAIN=transferly.tuempresa.com sh
 ```
 
-Para actualizar, baja el `compose.yaml` de la versión nueva y corre `docker compose up -d`: la base de datos queda en su volumen y la aplicación
-aplica sola las migraciones. Para compilar las imágenes desde un clon: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
+Detrás de un proxy propio, en vez del dominio pasa la dirección que abre la gente, como `TRANSFERLY_BASE_URL=https://transferly.tuempresa.com`,
+y apunta el proxy a `127.0.0.1:8080`. Para actualizar, vuelve a correr el mismo comando: baja la versión nueva y conserva los datos
+y el `.env`. También puedes bajar solo el
+[`compose.yaml`](https://raw.githubusercontent.com/fprambs/transferly/v1.1.2/compose.yaml) de una versión y correr `docker compose up -d`;
+para compilar las imágenes desde un clon: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
 La imagen corre sin privilegios, con el sistema de archivos de solo lectura y sin capacidades del kernel.
 
