@@ -1,0 +1,23 @@
+# Builds the production images from this clone instead of downloading them, under local names:
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+# CI builds and scans the application image this way; TRANSFERLY_VERSION also stamps the version the application reports.
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      args:
+        VERSION: ${TRANSFERLY_VERSION:-dev}
+    image: transferly:${TRANSFERLY_VERSION:-local}
+
+  postgres:
+    build:
+      context: ./docker
+      dockerfile: postgres.Dockerfile
+    image: transferly-postgres:${TRANSFERLY_VERSION:-local}
+
+  caddy:
+    build:
+      context: ./docker
+      dockerfile: caddy.Dockerfile
+    image: transferly-caddy:${TRANSFERLY_VERSION:-local}

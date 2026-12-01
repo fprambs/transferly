@@ -2,7 +2,7 @@
 # Makes a release of Transferly: ./scripts/release.sh X.Y.Z[-prerelease] [--dry-run]
 #
 # On a clean main that matches origin/main, it takes the notes of the version from CHANGELOG.md, or writes them from the
-# Conventional Commits since the last tag when the changelog has no section for it, sets the version of the frontend and of the terminal client,
+# Conventional Commits since the last tag when the changelog has no section for it, sets the version of the frontend, the terminal client and the images of compose.yaml,
 # commits "chore(release): vX.Y.Z", tags it with an annotated tag and pushes both through scripts/push.sh, which runs the
 # full suites first. With --dry-run it only prints the notes. See docs/guides/releases.md.
 set -euo pipefail
@@ -110,7 +110,11 @@ sed -i -E "0,/^version = \"[^\"]*\"/s//version = \"$version\"/" tui/Cargo.toml
 awk -v version="$version" 'found && /^version = / { print "version = \"" version "\""; found = 0; next } { found = ($0 == "name = \"transferly-tui\"") ; print }' tui/Cargo.lock >tui/Cargo.lock.next
 mv tui/Cargo.lock.next tui/Cargo.lock
 
-git add CHANGELOG.md frontend/package.json tui/Cargo.toml tui/Cargo.lock
+# The production stack pulls the images of this release, and the quick start downloads its compose.yaml.
+sed -i -E "s#(ghcr\.io/fprambs/transferly[a-z-]*:\\\$\{TRANSFERLY_VERSION:-)[^}]*#\1$tag#" compose.yaml
+sed -i -E "s#(raw\.githubusercontent\.com/fprambs/transferly/)[^/]*(/compose\.yaml)#\1$tag\2#" README.md
+
+git add CHANGELOG.md frontend/package.json tui/Cargo.toml tui/Cargo.lock compose.yaml README.md
 if ! git diff --cached --quiet; then
   git commit -q -m "chore(release): $tag"
 fi
@@ -120,4 +124,4 @@ if ! ./scripts/push.sh origin main "$tag"; then
   echo "release: the push failed; to undo locally: git tag -d $tag && git reset --soft HEAD~1 (if a release commit was made)" >&2
   exit 1
 fi
-echo "release: $tag is out. Build its image with: TRANSFERLY_VERSION=$tag docker compose build"
+echo "release: $tag is out; CI publishes its images to ghcr.io/fprambs once the suites pass"

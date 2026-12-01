@@ -107,7 +107,7 @@ jobs:
           mkdir -p /tmp/transferly-audit
           docker compose -f compose.audit.yaml run --rm -T secrets
       - name: Build the production image
-        run: docker compose build app
+        run: docker compose -f compose.yaml -f compose.build.yaml build app
       - name: Scan the image
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with:
@@ -171,3 +171,23 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
             ${{ env.IMAGE }}:${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./docker
+          file: docker/postgres.Dockerfile
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ${{ env.IMAGE }}-postgres:${{ github.sha }}
+            ${{ env.IMAGE }}-postgres:${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./docker
+          file: docker/caddy.Dockerfile
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ${{ env.IMAGE }}-caddy:${{ github.sha }}
+            ${{ env.IMAGE }}-caddy:${{ github.ref_type == 'tag' && github.ref_name || 'main' }}

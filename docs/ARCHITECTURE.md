@@ -21,7 +21,7 @@ Cliente web autoalojado para FTP, FTPS y SFTP: workspaces multiusuario, vault de
 Producción:
 
 ```sh
-git clone <repo> && cd <repo>
+curl -fsSLO https://raw.githubusercontent.com/fprambs/transferly/<versión>/compose.yaml
 docker compose up -d
 ```
 
@@ -340,6 +340,6 @@ Diseño objetivo (la fase 1 entrega una sola vista con panel de detalles; el dob
 
 - Configuración por variables `TRANSFERLY_*`, validadas al arrancar.
 - `docker compose exec app transferly migrate status`, `transferly admin create-user`.
-- Actualizar con `git pull && docker compose up -d --build`.
+- Actualizar bajando el `compose.yaml` de la versión nueva y `docker compose up -d`; las imágenes vienen de `ghcr.io/fprambs`.
 - Métricas: transferencias activas, bytes por segundo, reconexiones, errores por protocolo, latencia de listados, tamaño del pool.
 - Backup con `pg_dump`; sin la contraseña maestra el backup no revela credenciales.
