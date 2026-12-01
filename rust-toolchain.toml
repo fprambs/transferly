@@ -1,4 +1,6 @@
-# The Rust of the terminal client (tui/), the same as the development image: release runners install it instead of using theirs.
+# The Rust of the terminal client (tui/), the same as the development image: release runners install it instead of using theirs, and
+# any machine that lacks it installs it with the components the gates use.
 [toolchain]
 channel = "1.100.0"
 profile = "minimal"
+components = ["clippy", "rustfmt", "llvm-tools-preview"]

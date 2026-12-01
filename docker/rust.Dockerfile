@@ -1,6 +1,6 @@
 # Rust tools image of the terminal client (tui/): the toolchain, its components and the quality tools of docs/guides/rust-tooling.md.
 # Kept apart from tools.Dockerfile so the Go and Node image stays small. The host installs nothing.
-ARG RUST_VERSION=1.100
+ARG RUST_VERSION=1.100.0
 
 FROM rust:${RUST_VERSION}-bookworm
 
