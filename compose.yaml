@@ -7,7 +7,7 @@ name: transferly
 
 services:
   app:
-    image: ghcr.io/fprambs/transferly:${TRANSFERLY_VERSION:-v1.1.1}
+    image: ghcr.io/fprambs/transferly:${TRANSFERLY_VERSION:-v1.1.2}
     restart: unless-stopped
     environment:
       TRANSFERLY_DATABASE_URL: postgres://transferly:${TRANSFERLY_DB_PASSWORD:-transferly}@postgres:5432/transferly?sslmode=disable
@@ -37,7 +37,7 @@ services:
 
   postgres:
     # Stays on Debian 12: moving a database with data to another system can change its collations and needs a planned reindex.
-    image: ghcr.io/fprambs/transferly-postgres:${TRANSFERLY_VERSION:-v1.1.1}
+    image: ghcr.io/fprambs/transferly-postgres:${TRANSFERLY_VERSION:-v1.1.2}
     restart: unless-stopped
     environment:
       POSTGRES_USER: transferly
@@ -53,7 +53,7 @@ services:
 
   caddy:
     profiles: ["https"]
-    image: ghcr.io/fprambs/transferly-caddy:${TRANSFERLY_VERSION:-v1.1.1}
+    image: ghcr.io/fprambs/transferly-caddy:${TRANSFERLY_VERSION:-v1.1.2}
     restart: unless-stopped
     environment:
       TRANSFERLY_DOMAIN: ${TRANSFERLY_DOMAIN:-localhost}

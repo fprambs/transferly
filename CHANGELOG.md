@@ -4,6 +4,12 @@ Every release of Transferly, newest first. Versions follow [Semantic Versioning]
 a minor version may change behavior or the API. Each release is an annotated tag `vX.Y.Z` on `main`, made with `scripts/release.sh`
 (see [docs/guides/releases.md](docs/guides/releases.md)).
 
+## [1.1.2] - 2026-12-01
+
+### Added
+
+- deploy: install from the published images without cloning
+
 ## [1.1.1] - 2026-12-01
 
 ### Fixed

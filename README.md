@@ -71,7 +71,7 @@ Solo necesitas Docker con Compose v2. No hace falta clonar nada: bajas un archiv
 
 ```sh
 mkdir transferly && cd transferly
-curl -fsSLO https://raw.githubusercontent.com/fprambs/transferly/v1.1.1/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/fprambs/transferly/v1.1.2/compose.yaml
 docker compose up -d
 ```
 
