@@ -4,6 +4,12 @@ Every release of Transferly, newest first. Versions follow [Semantic Versioning]
 a minor version may change behavior or the API. Each release is an annotated tag `vX.Y.Z` on `main`, made with `scripts/release.sh`
 (see [docs/guides/releases.md](docs/guides/releases.md)).
 
+## [1.1.1] - 2026-12-01
+
+### Fixed
+
+- build: give the pinned Rust its components and the same patch in the image
+
 ## [1.1.0] - 2026-12-01
 
 The first release of the terminal client, `transferly-tui`, installable from the release page; it gathers 1.1.0-rc.1 and 1.1.0-rc.2.
