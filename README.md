@@ -67,11 +67,11 @@ Está pensado para equipos: cada persona tiene su cuenta y su espacio personal, 
 
 ## Inicio rápido
 
-Solo necesitas Docker con Compose v2 y git.
+Solo necesitas Docker con Compose v2. No hace falta clonar nada: bajas un archivo y Docker descarga las imágenes publicadas.
 
 ```sh
-git clone https://github.com/fprambs/transferly.git
-cd transferly
+mkdir transferly && cd transferly
+curl -fsSLO https://raw.githubusercontent.com/fprambs/transferly/v1.1.1/compose.yaml
 docker compose up -d
 ```
 
@@ -80,8 +80,11 @@ Abre **http://localhost:8080**. El asistente del primer arranque crea la cuenta 
 Para publicarlo con HTTPS y certificados automáticos:
 
 ```sh
-TRANSFERLY_DOMAIN=transferly.tuempresa.com TRANSFERLY_BASE_URL=https://transferly.tuempresa.com docker compose --profile https up -d --build
+TRANSFERLY_DOMAIN=transferly.tuempresa.com TRANSFERLY_BASE_URL=https://transferly.tuempresa.com docker compose --profile https up -d
 ```
+
+Para actualizar, baja el `compose.yaml` de la versión nueva y corre `docker compose up -d`: la base de datos queda en su volumen y la aplicación
+aplica sola las migraciones. Para compilar las imágenes desde un clon: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
 La imagen corre sin privilegios, con el sistema de archivos de solo lectura y sin capacidades del kernel.
 

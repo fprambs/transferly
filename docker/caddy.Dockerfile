@@ -30,6 +30,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM caddy:2.11.9@sha256:4e2425f6009577e7c651010f16679c28f7d12df3e7b1914f941a7a3370746b3c
 COPY --from=build /out/caddy /usr/bin/caddy
+COPY Caddyfile /etc/caddy/Caddyfile
 # Caddy runs as its own user: the capability lets it bind ports 80 and 443, and it owns where it keeps certificates and config.
 RUN setcap cap_net_bind_service=+ep /usr/bin/caddy \
     && addgroup -S -g 1001 caddy \

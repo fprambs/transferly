@@ -24,8 +24,11 @@ or its immutable digest. The release workflow refuses to replace an existing rel
 ```sh
 ./scripts/release.sh 0.6.0 --dry-run   # prints the notes
 ./scripts/release.sh 0.6.0             # commits, tags and pushes
-TRANSFERLY_VERSION=v0.6.0 docker compose build
 ```
+
+Once the suites pass on the tag, CI publishes `ghcr.io/fprambs/transferly`, `transferly-postgres` and `transferly-caddy` with the
+tag, and `compose.yaml` already points at them, so an installation only downloads that file. The packages must be public on
+GitHub for an anonymous `docker pull`.
 
 The script:
 
