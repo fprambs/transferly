@@ -46,7 +46,7 @@
     "small": "Agranda la ventana a 60 × 16 como mínimo para usar el cliente.",
     "loading": "Cargando…",
     "sites": "Sitios",
-    "noSites": "Este workspace aún no tiene sitios. Agrégalos en la web.",
+    "noSites": "Este workspace aún no tiene sitios. Escribe /sites y presiona N para agregar uno.",
     "local": "Disco local",
     "vaultNone": "sin vault",
     "vaultOpen": "vault desbloqueado",

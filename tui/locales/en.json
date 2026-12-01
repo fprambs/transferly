@@ -46,7 +46,7 @@
     "small": "Make the window at least 60 × 16 to use the client.",
     "loading": "Loading…",
     "sites": "Sites",
-    "noSites": "No sites in this workspace yet. Add them in the web.",
+    "noSites": "No sites in this workspace yet. Type /sites and press N to add one.",
     "local": "Local disk",
     "vaultNone": "no vault",
     "vaultOpen": "vault unlocked",

@@ -23,10 +23,36 @@ pub const LOOPBACK: &str = "127.0.0.1:0";
 /// Largest request head the listener reads.
 const MAX_REQUEST: usize = 8 * 1024;
 
-/// Page the browser shows once it handed the answer to the terminal.
-const DONE_PAGE: &str = "<!DOCTYPE html><meta charset=utf-8><title>transferly-tui</title>\
-<body style=\"font-family:system-ui;background:#121212;color:#e0f2f1;display:grid;place-items:center;height:90vh\">\
-<p>Back to your terminal: you can close this tab.</p>";
+/// Page the browser shows once it handed the answer to the terminal: a card that says the terminal is signed in, in Spanish when the
+/// browser prefers it and in English otherwise, readable without scripts and in light or dark mode.
+const DONE_PAGE: &str = r#"<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Transferly · Terminal signed in</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--text:#16181d;--muted:#5b6270;--ok:#16a34a;--line:#e3e6eb}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--text:#eef0f4;--muted:#9aa3b2;--ok:#4ade80;--line:#262b35}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);
+font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px}
+main{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:40px 36px;max-width:420px;width:100%;
+text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+svg{width:56px;height:56px;color:var(--ok)}
+h1{font-size:1.35rem;margin:16px 0 8px}
+p{margin:0;color:var(--muted)}
+.brand{margin-top:28px;font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+</style></head>
+<body><main>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg>
+<h1 id="title">Your terminal is signed in</h1>
+<p id="body">Go back to transferly-tui. You can close this tab.</p>
+<p class="brand">Transferly</p>
+</main>
+<script>
+if((navigator.language||"").toLowerCase().startsWith("es")){document.documentElement.lang="es";
+document.title="Transferly · Terminal conectada";
+document.getElementById("title").textContent="Tu terminal ya está conectada";
+document.getElementById("body").textContent="Vuelve a transferly-tui. Puedes cerrar esta pestaña.";}
+</script></body></html>"#;
 
 /// The secrets of one sign-in: the PKCE verifier, its S256 challenge, and the state the answer must carry back.
 #[derive(Debug, Clone, PartialEq, Eq)]
