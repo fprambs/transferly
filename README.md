@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/fprambs/transferly/main/install.sh 
 Detrás de un proxy propio, en vez del dominio pasa la dirección que abre la gente, como `TRANSFERLY_BASE_URL=https://transferly.tuempresa.com`,
 y apunta el proxy a `127.0.0.1:8080`. Para actualizar, vuelve a correr el mismo comando: baja la versión nueva y conserva los datos
 y el `.env`. También puedes bajar solo el
-[`compose.yaml`](https://raw.githubusercontent.com/fprambs/transferly/v1.1.2/compose.yaml) de una versión y correr `docker compose up -d`;
+[`compose.yaml`](https://raw.githubusercontent.com/fprambs/transferly/v1.1.3/compose.yaml) de una versión y correr `docker compose up -d`;
 para compilar las imágenes desde un clon: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
 La imagen corre sin privilegios, con el sistema de archivos de solo lectura y sin capacidades del kernel.
